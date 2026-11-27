@@ -21,7 +21,7 @@ final class MenuShot: XCTestCase {
         // Every top-level row and the new verbs must be present.
         // Every top-level row is on screen at once — the whole point of the
         // regroup (Display/Sharing/Session fold under More).
-        for label in ["Views", "Notify when", "Find", "Copy", "Open link…", "Add photo",
+        for label in ["Views", "Notify when", "Find", "Copy", "Open link…", "Attach",
                       "Hand off", "Display", "Sharing", "Session"] {
             let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
             XCTAssertTrue(row.exists, "missing menu row: \(label)")

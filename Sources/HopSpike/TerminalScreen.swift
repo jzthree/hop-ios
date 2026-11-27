@@ -136,6 +136,7 @@ struct TerminalHostView: View {
     /// item it hands back (drained the moment it's read).
     @State private var showCamera = false
     @State private var showPhotoLibrary = false
+    @State private var showFileImporter = false
     @State private var pickedPhoto: PhotosPickerItem?
     @State private var pillPeek: HopSession?
     @ObservedObject private var network = NetworkConditions.shared
@@ -650,6 +651,14 @@ struct TerminalHostView: View {
                         attachPhoto(image)
                     }
                 }
+            }
+            // Attach files: any type, from Files, iCloud Drive or any
+            // provider; several at once. Each lands on the host under its
+            // own name and its path goes into the composer.
+            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item],
+                          allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result { attachFiles(urls) }
+                NotificationCenter.default.post(name: .hopRefocusTerminal, object: nil)
             }
             .fullScreenCover(isPresented: $showCamera, onDismiss: {
                 NotificationCenter.default.post(name: .hopRefocusTerminal, object: nil)
@@ -1261,6 +1270,42 @@ struct TerminalHostView: View {
         }
     }
 
+    /// Picked files → host → their paths into the composer, in the order
+    /// picked. The picker hands out security-scoped URLs: read inside the
+    /// scope, on a background task (a big file must not stall the UI).
+    private func attachFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        toast = urls.count == 1 ? "Uploading \(urls[0].lastPathComponent)…" : "Uploading \(urls.count) files…"
+        let internalName = session.internalName
+        Task {
+            var paths: [String] = []
+            var failures: [String] = []
+            for url in urls {
+                let name = url.lastPathComponent
+                let data: Data? = await Task.detached {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    return try? Data(contentsOf: url, options: .mappedIfSafe)
+                }.value
+                guard let data else { failures.append("\(name): couldn't read it"); continue }
+                let r = await model.uploadFile(data, filename: name, session: internalName)
+                if let path = r.path { paths.append(path) }
+                else { failures.append("\(name): \(r.error ?? "upload failed")") }
+            }
+            await MainActor.run {
+                if !paths.isEmpty {
+                    NotificationCenter.default.post(name: .hopInsertText,
+                                                    object: paths.map(shellQuotePath).joined(separator: " ") + " ")
+                }
+                if let first = failures.first {
+                    toast = failures.count == 1 ? first : "\(failures.count) files failed — \(first)"
+                } else {
+                    toast = paths.count == 1 ? "File added — \(urls[0].lastPathComponent)" : "\(paths.count) files added"
+                }
+            }
+        }
+    }
+
     private func markAllViewsSeen() {
         ViewSeen.markAllSeen(sessionViews)
         ViewSeen.markSeen(liveSession)
@@ -1793,6 +1838,8 @@ struct TerminalHostView: View {
             else { toast = "No camera on this device" }
         case .choosePhoto:
             showPhotoLibrary = true
+        case .chooseFile:
+            showFileImporter = true
         case .fork(let target):
             Task {
                 if let fork = await model.forkSession(session.internalName, target: target) {
@@ -1888,7 +1935,7 @@ struct TerminalActionsMenu: View, Equatable {
     }
     enum Action {
         case reconnect, views, toggleNotify, checkbacks
-        case find, copyScreen, copyAll, takePhoto, choosePhoto
+        case find, copyScreen, copyAll, takePhoto, choosePhoto, chooseFile
         case fork(target: String?)
         case toggleFitWidth, fontStep(Int), toggleTheme, toggleAutoHide, toggleKeepAwake
         case control(ControlAction)
@@ -2080,15 +2127,19 @@ struct TerminalActionsMenu: View, Equatable {
                 Button { act(.control(.links)) } label: {
                     Label("Open link…", systemImage: "link")
                 }
-                // A photo is the one thing a phone can hand a session that a
-                // desk can't. Take or pick; it lands on the host and its path
-                // goes into the composer, so Claude reads it like any file.
+                // Hand the session a photo or a file. It lands on the host and
+                // its path goes into the composer, so the agent reads it like
+                // any file on that machine (Jian: "attach files as well as
+                // photos").
                 Menu {
                     Button { act(.takePhoto) } label: { Label("Take photo", systemImage: "camera") }
                     Button { act(.choosePhoto) } label: {
                         Label("Choose photo", systemImage: "photo.on.rectangle")
                     }
-                } label: { Label("Add photo", systemImage: "camera.on.rectangle") }
+                    Button { act(.chooseFile) } label: {
+                        Label("Choose file", systemImage: "doc")
+                    }
+                } label: { Label("Attach", systemImage: "paperclip") }
             }
             // Fork / hand off from INSIDE the session — the moment you want
             // a copy, or the other tool, is usually mid-conversation.
