@@ -552,6 +552,39 @@ struct SessionsView: View {
                 // space") — nothing left here but the wall itself.
                 EmptyView()
             }
+            // Pinned apps (hop pin on the Mac — the lab wiki): one chip each,
+            // ABOVE the briefing, which can run a screen long. One tap to the
+            // page, as in hop web's sidebar.
+            if !appsShown.isEmpty {
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(appsShown) { app in
+                                Button { model.openApp = app } label: {
+                                    Label(app.label, systemImage: "globe")
+                                        .font(.subheadline.weight(.semibold))
+                                        .padding(.horizontal, 14).padding(.vertical, 8)
+                                        .background(Color.hopPill, in: Capsule())
+                                        .foregroundStyle(Color.hopSpark)
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("\(app.label), pinned app")
+                                .accessibilityIdentifier("app \(app.label)")
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        Task { _ = await model.unpinApp(app) }
+                                    } label: { Label("Unpin", systemImage: "pin.slash") }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 4)
+                    }
+                    .listRowInsets(EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            }
             // The briefing sits ABOVE the fleet, because it exists to answer
             // "what should I look at" before you start looking. Hidden once
             // dismissed until a newer one is written, and absent entirely
@@ -770,6 +803,12 @@ struct SessionsView: View {
         .environment(\.defaultMinListRowHeight, 10)
     }
 
+    /// Pinned apps, narrowed by the search box like the sessions are.
+    private var appsShown: [PinnedApp] {
+        let q = filter.trimmingCharacters(in: .whitespaces).lowercased()
+        return model.apps.filter { q.isEmpty || $0.label.lowercased().contains(q) }
+    }
+
     /// Parked sessions in the current You / Agents / All scope — the same
     /// scoping the wall above uses, so the section never shows what the
     /// picker is hiding.
@@ -959,6 +998,17 @@ struct SessionsView: View {
 
     var body: some View {
         stack
+            // A pinned app (hop pin — the lab wiki) opens here, over the
+            // wall or over a terminal alike: the drawer can pick one from
+            // either place.
+            .fullScreenCover(item: $model.openApp, onDismiss: {
+                if !path.isEmpty {
+                    NotificationCenter.default.post(name: .hopRefocusTerminal, object: nil)
+                }
+            }) { app in
+                ArtifactSheet(viewing: ArtifactViewing(items: [app.item], index: 0,
+                                                       serverURL: model.normalizedServerURL))
+            }
             #if DEBUG
             .onChange(of: path) { old, new in HopSceneDelegate.mark("path \(old) -> \(new)") }
             .onChange(of: model.requestedSession) { _, w in HopSceneDelegate.mark("requestedSession \(w ?? "nil")") }
@@ -980,6 +1030,10 @@ struct SessionsView: View {
                                       model.requestedSession = name
                                   },
                                   onAllSessions: { withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { wallDrawerOpen = false } },
+                                  onPickApp: { app in
+                                      wallDrawerOpen = false
+                                      model.openApp = app
+                                  },
                                   onClose: { withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { wallDrawerOpen = false } })
                         .environmentObject(model)
                         .transition(.move(edge: .leading))

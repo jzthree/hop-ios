@@ -2041,6 +2041,19 @@ final class TerminalReplyTests: XCTestCase {
     /// "I still have trouble opening html in hop view": links copied out of
     /// markdown kept "**" / ")." and the host served its SPA instead of the
     /// file; a loopback view link went to Safari, which cannot reach the Mac.
+    func testPinnedApps() {
+        let raw: [[String: Any]] = [
+            ["name": "s_1", "label": "Wiki", "port": 8377, "target": "/s/s_2-lab-wiki/"],
+            ["name": "s_3", "label": "", "port": 9000, "target": "/s/x/"],
+            ["name": "s_4", "label": "No target"],
+        ]
+        let apps = PinnedApp.list(raw)
+        XCTAssertEqual(apps.map(\.label), ["Wiki", "Port 9000"])
+        XCTAssertEqual(apps[0].item.path, "/s/s_2-lab-wiki/")
+        XCTAssertTrue(apps[0].item.isServer)
+        XCTAssertEqual(PinnedApp.list(nil), [])   // a host older than hop pin
+    }
+
     func testNebulaRelay() {
         let srv = "https://hop.example.io"
         XCTAssertEqual(nebulaRelayURL("http://localhost:3000/?file=%2Fa%2Fb.ipynb", serverURL: srv)?.absoluteString,

@@ -16,6 +16,11 @@ final class AppModel: ObservableObject {
     @Published var authenticated = false
     @Published var checkingAuth = true
     @Published var sessions: [HopSession] = []
+    /// Servers pinned with `hop pin` on the Mac (the lab wiki), in pin
+    /// order. Not sessions: no bell, no preview, no counts — just a page.
+    @Published var apps: [PinnedApp] = []
+    /// The pinned app on screen, presented over everything from the root.
+    @Published var openApp: PinnedApp?
     @Published var lastError: String?
     /// A failure of something the user just DID — rename, kill, reply, allow
     /// agent access — as opposed to a connectivity problem.
@@ -616,6 +621,8 @@ final class AppModel: ObservableObject {
                 seen[key] = (jsonInt(first["bellSeq"]) ?? 0) - 1   // -1 is fine: any bellSeq beats it
             }
 #endif
+            let pinned = PinnedApp.list(obj["apps"])
+            if pinned != apps { apps = pinned }
             sessions = raw.compactMap { HopSession(json: $0, seenBellSeq: seen, seenTurns: seenTurns) }
                 .sorted { ($0.attention ? 1 : 0, $0.lastActivityAt) > ($1.attention ? 1 : 0, $1.lastActivityAt) }
             // Keep the swipe ring's frozen order current WITHOUT reshuffling it:
@@ -727,6 +734,13 @@ final class AppModel: ObservableObject {
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["reads": reads])
         _ = try? await urlSession.data(for: req)
         #endif
+    }
+
+    /// Take a pinned app off the list (the Mac's `hop unpin`).
+    func unpinApp(_ app: PinnedApp) async -> Bool {
+        let ok = await post("api/apps/unpin", ["name": app.name])
+        if ok { apps.removeAll { $0.name == app.name } }
+        return ok
     }
 
     private func post(_ path: String, _ body: [String: Any]) async -> Bool {
@@ -1731,4 +1745,33 @@ func shortModelName(_ model: String?) -> String? {
         return String(m[r]).components(separatedBy: CharacterSet(charactersIn: " -")).last
     }
     return m.hasPrefix("claude-") ? String(m.dropFirst(7)) : m
+}
+
+
+/// A server pinned with `hop pin` — one entry of /api/sessions "apps".
+struct PinnedApp: Identifiable, Equatable, Hashable {
+    let name: String
+    let label: String
+    let port: Int
+    let target: String
+    var id: String { name }
+
+    /// Missing on hosts older than hop2 d3d36e2, which is just "none".
+    static func list(_ raw: Any?) -> [PinnedApp] {
+        guard let arr = raw as? [[String: Any]] else { return [] }
+        return arr.compactMap { o in
+            guard let name = o["name"] as? String, let target = o["target"] as? String,
+                  !target.isEmpty else { return nil }
+            let port = (o["port"] as? Int) ?? 0
+            let label = (o["label"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (port > 0 ? "Port \(port)" : name)
+            return PinnedApp(name: name, label: label, port: port, target: target)
+        }
+    }
+
+    /// The same live-server row Views opens, so the viewer and its cookie
+    /// handling are the ones already proven there.
+    var item: ArtifactItem {
+        ArtifactItem(session: name, name: label, title: "", path: target,
+                     isServer: true, bytes: 0, mtime: 0)
+    }
 }

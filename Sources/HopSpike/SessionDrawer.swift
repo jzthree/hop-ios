@@ -9,6 +9,8 @@ struct SessionDrawer: View {
     let currentInternal: String
     var onPick: (String) -> Void
     var onAllSessions: () -> Void
+    /// A pinned app (hop pin) was tapped; the caller closes the drawer.
+    var onPickApp: (PinnedApp) -> Void = { _ in }
     var onClose: () -> Void
 
     @EnvironmentObject var model: AppModel
@@ -75,6 +77,10 @@ struct SessionDrawer: View {
             if !unfiled.isEmpty { out.append(("", model.folders.isEmpty ? "Sessions" : "Unfiled", unfiled)) }
             return out
         }
+    }
+    private var apps: [PinnedApp] {
+        let q = filter.trimmingCharacters(in: .whitespaces).lowercased()
+        return model.apps.filter { q.isEmpty || $0.label.lowercased().contains(q) }
     }
     private var parked: [HopSession] { filter.isEmpty ? visible.filter(\.parked) : [] }
 
@@ -228,6 +234,22 @@ struct SessionDrawer: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("drawer all sessions")
+
+                    ForEach(apps) { app in
+                        Button { if !justSwiped { onPickApp(app) } } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "globe").foregroundStyle(Color.hopSpark)
+                                Text(app.label).font(.subheadline.weight(.medium)).lineLimit(1)
+                                Spacer()
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(app.label), pinned app")
+                        .accessibilityIdentifier("drawer app \(app.label)")
+                    }
 
                     ForEach(groups, id: \.id) { group in
                         folderHeader(group.id, group.title, group.rows)

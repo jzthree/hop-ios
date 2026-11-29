@@ -235,6 +235,10 @@ struct TerminalHostView: View {
                               if name != session.internalName { model.requestedSession = name }
                           },
                           onAllSessions: { drawerOpen = false; dismiss() },
+                          onPickApp: { app in
+                              drawerOpen = false
+                              model.openApp = app
+                          },
                           onClose: {
                               drawerMark("drawer close")
                               withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { drawerOpen = false }
