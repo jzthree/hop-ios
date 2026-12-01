@@ -22,17 +22,21 @@ final class PinnedAppProbe: XCTestCase {
         row.tap()
         sleep(6); shot("open")
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 10))
-        let close = app.buttons.matching(NSPredicate(format: "label == 'Close' OR label == 'Done'")).firstMatch
-        if close.exists { close.tap() } else { app.swipeDown() }
-        sleep(2)
-        // From inside a terminal, through the drawer.
-        let session = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'session '")).firstMatch
-        if session.exists {
-            session.tap(); sleep(3)
-            let back = app.buttons["Back to sessions"]
-            _ = back
-            app.swipeRight()  // opens the drawer from the left edge in a terminal
-        }
+        // Back/forward: off on arrival, back lights after following a link.
+        let back = app.buttons["page back"], fwd = app.buttons["page forward"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertFalse(back.isEnabled)
+        XCTAssertFalse(fwd.isEnabled)
+        let link = app.webViews.firstMatch.links.matching(NSPredicate(format: "label CONTAINS[c] 'site map'")).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        link.tap()
+        sleep(4); shot("followed")
+        XCTAssertTrue(back.isEnabled)
+        back.tap()
+        sleep(4); shot("back")
+        XCTAssertTrue(fwd.isEnabled)
+        fwd.tap()
+        sleep(3); shot("forward")
         try? app.debugDescription.write(toFile: out + "/pin-tree.txt", atomically: true, encoding: .utf8)
     }
 }

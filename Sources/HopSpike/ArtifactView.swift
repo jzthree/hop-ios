@@ -50,6 +50,8 @@ struct ArtifactSheet: View {
     /// void. GeometryReader on the cover's own safe area is the truth here.
     @State private var topSafe: CGFloat = 0
     @State private var barHeight: CGFloat = 0
+    /// The page's own history, for the bar's back/forward pair.
+    @StateObject private var webNav = WebNav()
     /// Full-bleed for reading: one tap on the content hides the bar, one
     /// tap brings it back — the way every reader app treats its chrome.
     @State private var chromeHidden = false
@@ -108,6 +110,12 @@ struct ArtifactSheet: View {
         ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg"].contains(ext)
     }
     private var canPage: Bool { viewing.items.count > 1 }
+    /// Shown in a web view — a page, a live server, a pinned app — where a
+    /// link can lead on and back.
+    private var isWebPage: Bool {
+        url != nil && !isImage && !isNativeMedia && !(item.isServer && !item.serverLive)
+            && (item.isServer || ["html", "htm"].contains(ext) || item.isNebula)
+    }
     /// Images and media leave the viewer its tap and swipe; a web page keeps
     /// every touch for itself.
     private var ownsGestures: Bool { isImage || isNativeMedia || (item.isServer && !item.serverLive) || url == nil }
@@ -138,6 +146,7 @@ struct ArtifactSheet: View {
                     } else {
                         ArtifactWebView(url: url, loading: $loading,
                                         topInset: chromeHidden ? 0 : barHeight,
+                                        nav: webNav,
                                         retry: retryToken,
                                         onFailure: { loadFailure = $0 },
                                         onStage: { loadStage = $0 })
@@ -280,6 +289,26 @@ struct ArtifactSheet: View {
                 }
             }
             Spacer(minLength: 4)
+            // Back and forward through the page's own links (Jian: "hop view
+            // website viewer need backward and forward buttons"), for pages,
+            // live servers and pinned apps. Lit only when there is somewhere
+            // to go.
+            if isWebPage {
+                Button { webNav.back() } label: {
+                    Image(systemName: "arrow.backward").font(.system(size: 15, weight: .semibold))
+                        .frame(width: 34, height: 36).contentShape(Rectangle())
+                }
+                .disabled(!webNav.canGoBack)
+                .accessibilityLabel("Page back")
+                .accessibilityIdentifier("page back")
+                Button { webNav.forward() } label: {
+                    Image(systemName: "arrow.forward").font(.system(size: 15, weight: .semibold))
+                        .frame(width: 34, height: 36).contentShape(Rectangle())
+                }
+                .disabled(!webNav.canGoForward)
+                .accessibilityLabel("Page forward")
+                .accessibilityIdentifier("page forward")
+            }
             if canPage {
                 Button { page(-1) } label: {
                     Image(systemName: "chevron.up").font(.system(size: 14, weight: .semibold))
@@ -534,6 +563,8 @@ struct ArtifactWebView: UIViewRepresentable {
     /// frame, so a chrome-hidden read still uses the whole screen and the
     /// page merely scrolls up under the top edge.
     var topInset: CGFloat = 0
+    /// Back/forward state for the viewer's bar; nil where there is no bar.
+    var nav: WebNav? = nil
     /// False for the floating preview: a WKWebView's own scroll view ignores
     /// SwiftUI's allowsHitTesting and stole the card's drag on device
     /// (Jian: "the scrolling gesture conflicts with dragging").
@@ -570,6 +601,7 @@ struct ArtifactWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         web.navigationDelegate = context.coordinator
+        nav?.attach(web)
         if !interactive {
             web.isUserInteractionEnabled = false
             web.scrollView.isScrollEnabled = false
@@ -1410,4 +1442,31 @@ struct DocCard: View {
         }
         .background(scheme == .dark ? Color.hopRaised : Color(hex: 0xfdfcf8))
     }
+}
+
+
+/// A web view's history, published for SwiftUI: the viewer bar's back and
+/// forward buttons read canGoBack/canGoForward through KVO.
+@MainActor
+final class WebNav: ObservableObject {
+    @Published private(set) var canGoBack = false
+    @Published private(set) var canGoForward = false
+    private weak var web: WKWebView?
+    private var observations: [NSKeyValueObservation] = []
+
+    func attach(_ web: WKWebView) {
+        self.web = web
+        observations = [
+            web.observe(\.canGoBack, options: [.initial, .new]) { [weak self] w, _ in
+                let v = w.canGoBack
+                Task { @MainActor in if self?.canGoBack != v { self?.canGoBack = v } }
+            },
+            web.observe(\.canGoForward, options: [.initial, .new]) { [weak self] w, _ in
+                let v = w.canGoForward
+                Task { @MainActor in if self?.canGoForward != v { self?.canGoForward = v } }
+            },
+        ]
+    }
+    func back() { web?.goBack() }
+    func forward() { web?.goForward() }
 }
