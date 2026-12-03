@@ -2041,6 +2041,26 @@ final class TerminalReplyTests: XCTestCase {
     /// "I still have trouble opening html in hop view": links copied out of
     /// markdown kept "**" / ")." and the host served its SPA instead of the
     /// file; a loopback view link went to Safari, which cannot reach the Mac.
+    func testAgentAccounts() {
+        XCTAssertEqual(accountSlug("Work 2"), "work-2")
+        XCTAssertEqual(accountSlug("  default "), "")
+        XCTAssertEqual(accountSlug("--"), "")
+        let a = AgentAccount(["dir": "/Users/x/.claude_lab", "label": "lab", "isDefault": false,
+                              "login": ["loggedIn": true, "email": "a@b.org"], "plan": "max_20x", "sessions": 2,
+                              "usage": ["meters": [["label": "5-hour", "percent": 42.4, "resetsAt": 4e12],
+                                                   ["label": "Week", "percent": 91, "resetsAt": 1.0]]]],
+                             agent: .claude)!
+        XCTAssertEqual(a.who, "a@b.org · Max 20x")
+        XCTAssertEqual(a.usageLine(now: 2e12), "5-hour 42% · Week 0%")
+        let out = AgentAccount(["dir": "/d", "label": "d", "login": ["loggedIn": false]], agent: .codex)!
+        XCTAssertEqual(out.who, "Not signed in")
+        let job = SignInJob(["id": "j", "agent": "antigravity", "dir": "/d", "state": "running",
+                             "url": "https://x", "wantsCode": true])!
+        XCTAssertTrue(job.codeStep)
+        XCTAssertEqual(job.status, "Waiting for the code Google shows: paste it below")
+        XCTAssertFalse(SignInJob(["id": "j", "agent": "codex", "dir": "/d", "state": "running"])!.codeStep)
+    }
+
     func testPinnedApps() {
         let raw: [[String: Any]] = [
             ["name": "s_1", "label": "Wiki", "port": 8377, "target": "/s/s_2-lab-wiki/"],

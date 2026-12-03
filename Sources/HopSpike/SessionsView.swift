@@ -72,6 +72,7 @@ struct SessionsView: View {
         if let v = ProcessInfo.processInfo.environment["HOP_DEV_TILES"] { return v == "1" }
         return switcherTiles
     }
+    @State private var showAgentAccounts = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "accounts"
     @State private var showAccount = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "account"
     @State private var showCodexApp = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "codex"
     @State private var showAllCheckbacks = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "scheduled"
@@ -975,6 +976,11 @@ struct SessionsView: View {
                 Button { showCodexApp = true } label: {
                     Label("Codex app threads", systemImage: "macwindow")
                 }
+                // Claude Code, Codex and Antigravity logins on the host:
+                // who each is, how full, and signing one in from the phone.
+                Button { showAgentAccounts = true } label: {
+                    Label("Agent accounts", systemImage: "person.2.badge.key")
+                }
                 Divider()
                 Button { showAccount = true } label: {
                     Label("Server & account", systemImage: "person.crop.circle")
@@ -1149,6 +1155,10 @@ struct SessionsView: View {
                 }
                 .sheet(isPresented: $showCodexApp) {
                     CodexAppSheet { name in model.requestedSession = name }
+                        .environmentObject(model)
+                }
+                .sheet(isPresented: $showAgentAccounts) {
+                    AgentAccountsView(base: model.baseURL, token: model.accessToken)
                         .environmentObject(model)
                 }
                 .sheet(isPresented: $showAccount) {
