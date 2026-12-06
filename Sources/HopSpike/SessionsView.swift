@@ -72,6 +72,8 @@ struct SessionsView: View {
         if let v = ProcessInfo.processInfo.environment["HOP_DEV_TILES"] { return v == "1" }
         return switcherTiles
     }
+    /// Dark / Light / Match iPhone — its one home is this menu (Appearance.swift).
+    @AppStorage(AppAppearance.key) private var appearanceRaw = AppAppearance.dark.rawValue
     @State private var showAgentAccounts = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "accounts"
     @State private var showAccount = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "account"
     @State private var showCodexApp = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "codex"
@@ -981,6 +983,15 @@ struct SessionsView: View {
                 Button { showAgentAccounts = true } label: {
                     Label("Agent accounts", systemImage: "person.2.badge.key")
                 }
+                Picker(selection: $appearanceRaw) {
+                    ForEach(AppAppearance.allCases) { a in
+                        Label(a.title, systemImage: a.icon).tag(a.rawValue)
+                    }
+                } label: {
+                    Label("Appearance", systemImage: "circle.lefthalf.filled")
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("appearance")
                 Divider()
                 Button { showAccount = true } label: {
                     Label("Server & account", systemImage: "person.crop.circle")

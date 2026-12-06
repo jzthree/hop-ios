@@ -139,6 +139,10 @@ extension Color {
 struct HopApp: App {
     @UIApplicationDelegateAdaptor(HopAppDelegate.self) private var appDelegate
     @AppStorage("termLight") private var lightTheme = false
+    /// What the person chose (Appearance.swift); `lightTheme` follows it.
+    @AppStorage(AppAppearance.key) private var appearanceRaw = AppAppearance.dark.rawValue
+    /// The iPhone's own setting, for Match iPhone.
+    @State private var systemLight = false
     @StateObject private var model = AppModel.shared
     @Environment(\.scenePhase) private var scenePhase
 
@@ -163,6 +167,13 @@ struct HopApp: App {
         }
     }
 
+    /// Derive the one bool every surface reads from the choice.
+    private func applyAppearance() {
+        let choice = AppAppearance(rawValue: appearanceRaw) ?? .dark
+        let light = choice.isLight(systemLight: systemLight)
+        if lightTheme != light { lightTheme = light }
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -171,6 +182,12 @@ struct HopApp: App {
                 // ONE switch: the terminal's light/dark IS the app's. The
                 // palette is dual-faced, so this flips every surface at once.
                 .preferredColorScheme(lightTheme ? .light : .dark)
+                .background(SystemStyleProbe { light in
+                    systemLight = light
+                    applyAppearance()
+                })
+                .onAppear { applyAppearance() }
+                .onChange(of: appearanceRaw) { _, _ in applyAppearance() }
                 .task {
                     HopNotifier.shared.configure()
                     HopTips.configure()

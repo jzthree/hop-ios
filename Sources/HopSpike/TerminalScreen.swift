@@ -1854,8 +1854,6 @@ struct TerminalHostView: View {
             fitWidth.toggle(); fitTick += 1
         case .fontStep(let delta):
             setFont(fontSize + Double(delta))
-        case .toggleTheme:
-            lightTheme.toggle()   // @AppStorage persists; the root re-schemes
         case .toggleAutoHide:
             chromeAutoHideEnabled.toggle()
             if !chromeAutoHideEnabled { chromeTipAnchor = false }
@@ -1941,7 +1939,7 @@ struct TerminalActionsMenu: View, Equatable {
         case reconnect, views, toggleNotify, checkbacks
         case find, copyScreen, copyAll, takePhoto, choosePhoto, chooseFile
         case fork(target: String?)
-        case toggleFitWidth, fontStep(Int), toggleTheme, toggleAutoHide, toggleKeepAwake
+        case toggleFitWidth, fontStep(Int), toggleAutoHide, toggleKeepAwake
         case control(ControlAction)
         case rename, tagline, moveToFolder(String?), toggleOrigin, park, kill
         case codexApp
@@ -2180,10 +2178,6 @@ struct TerminalActionsMenu: View, Equatable {
                         }
                     }
                     .menuActionDismissBehavior(.disabled)
-                    Button { act(.toggleTheme) } label: {
-                        Label(i.lightTheme ? "Dark mode" : "Light mode",
-                              systemImage: i.lightTheme ? "moon.fill" : "sun.max.fill")
-                    }
                     // Off by default: the menu persists until you ask for
                     // this trade. Turning it on arms the 3s timer in the
                     // session task; the first time it actually fires, a
