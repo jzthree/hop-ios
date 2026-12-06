@@ -133,6 +133,7 @@ struct ArtifactSheet: View {
                 } else if let url {
                     if isNativeMedia {
                         ArtifactPlayerView(url: url)
+                            .id(retryToken)   // Refresh: a fresh player on fresh bytes
                             // Video is immersive: get the bar out of the
                             // picture once playback is under way.
                             .task(id: url) {
@@ -143,6 +144,7 @@ struct ArtifactSheet: View {
                         // Native, zoomable: an image in a web view is a
                         // page ABOUT an image. Pinch, pan, double-tap.
                         ArtifactImageView(url: url, loading: $loading)
+                            .id(retryToken)   // Refresh: fetched again
                     } else {
                         ArtifactWebView(url: url, loading: $loading,
                                         topInset: chromeHidden ? 0 : barHeight,
@@ -309,6 +311,17 @@ struct ArtifactSheet: View {
                 .accessibilityLabel("Page forward")
                 .accessibilityIdentifier("page forward")
             }
+            // Refresh (Jian: "need refresh button too for hop view"): an
+            // agent rewrites a result in place, and a live server changes
+            // under you; the only way to see it was close and reopen.
+            if url != nil && !(item.isServer && !item.serverLive) {
+                Button { refresh() } label: {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 15, weight: .semibold))
+                        .frame(width: 34, height: 36).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Refresh")
+                .accessibilityIdentifier("refresh view")
+            }
             if canPage {
                 Button { page(-1) } label: {
                     Image(systemName: "chevron.up").font(.system(size: 14, weight: .semibold))
@@ -421,6 +434,18 @@ struct ArtifactSheet: View {
         }
     }
 
+    /// The page you are ON, fetched again. A link followed inside a web page
+    /// is reloaded in place; the result itself (or a page whose own script
+    /// moved it with replaceState) starts over from the host, fresh bytes.
+    private func refresh() {
+        if isWebPage, let url,
+           webNav.reloadInPlace(nativeOrigin: ArtifactWebView.fetchesNatively(url)) {
+            loadFailure = nil
+            return
+        }
+        retry()
+    }
+
     private func retry() {
         loadFailure = nil
         slowLoad = false
@@ -487,6 +512,7 @@ struct ArtifactImageView: View {
             loading = true
             var req = URLRequest(url: url)
             req.timeoutInterval = 20
+            req.cachePolicy = .reloadIgnoringLocalCacheData   // Refresh must mean fresh
             let cookies = HTTPCookieStorage.shared.cookies(for: url) ?? []
             req.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: cookies)
             if let (data, _) = try? await URLSession.shared.data(for: req) {
@@ -602,6 +628,7 @@ struct ArtifactWebView: UIViewRepresentable {
         let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         web.navigationDelegate = context.coordinator
         nav?.attach(web)
+        context.coordinator.nav = nav
         if !interactive {
             web.isUserInteractionEnabled = false
             web.scrollView.isScrollEnabled = false
@@ -691,6 +718,8 @@ struct ArtifactWebView: UIViewRepresentable {
         var onFailure: ((String) -> Void)?
         var onStage: ((String) -> Void)?
         var retries = 0
+        /// The bar's back/forward/refresh state, told which page came as bytes.
+        weak var nav: WebNav?
         /// What the view was given; `requested` can differ when a load was
         /// rerouted off localhost.
         var asked: URL?
@@ -748,6 +777,7 @@ struct ArtifactWebView: UIViewRepresentable {
                     }
                     self.fetch = nil
                     self.stage("Rendering")
+                    self.nav?.nativeBase = resp.url ?? url
                     web.load(data, mimeType: resp.mimeType ?? "text/html",
                              characterEncodingName: resp.textEncodingName ?? "utf-8",
                              baseURL: resp.url ?? url)
@@ -805,7 +835,32 @@ struct ArtifactWebView: UIViewRepresentable {
         // subresource has: a report pulling Google Fonts or a CDN script
         // over a phone link held didFinish back long after it was readable.
         func webView(_ w: WKWebView, didCommit n: WKNavigation!) { arrived() }
-        func webView(_ w: WKWebView, didFinish n: WKNavigation!) { arrived(); crashReloads = 0 }
+        func webView(_ w: WKWebView, didFinish n: WKNavigation!) { arrived(); crashReloads = 0; paper(w) }
+
+        /// A page that paints no background of its own draws on whatever is
+        /// under it — hop's surface, dark by default — and a page that also
+        /// leaves its text at the default black then reads black on near
+        /// black. Under exactly that page, white paper; everything else keeps
+        /// hop's surface (no white flash around pages that style themselves).
+        private func paper(_ w: WKWebView) {
+            let js = """
+            (() => {
+              const b = document.body; if (!b) return false;
+              const clear = (e) => { const c = getComputedStyle(e).backgroundColor;
+                return c === 'transparent' || /rgba\\(.*,\\s*0\\)$/.test(c); };
+              if (!clear(document.documentElement) || !clear(b)) return false;
+              const m = getComputedStyle(b).color.match(/[\\d.]+/g); if (!m) return false;
+              return (0.299 * m[0] + 0.587 * m[1] + 0.114 * m[2]) < 128;
+            })()
+            """
+            w.evaluateJavaScript(js) { result, _ in
+                let bare = (result as? Bool) ?? false
+                let under: UIColor = bare ? .white : .hopSurface
+                w.backgroundColor = under
+                w.scrollView.backgroundColor = under
+                w.underPageBackgroundColor = under
+            }
+        }
         private func arrived() {
             watchdog?.cancel(); watchdog = nil
             loading = false
@@ -1452,6 +1507,9 @@ final class WebNav: ObservableObject {
     @Published private(set) var canGoBack = false
     @Published private(set) var canGoForward = false
     private weak var web: WKWebView?
+    /// The URL a page the app fetched itself was handed to WebKit under;
+    /// WebKit's reload would only replay those same bytes.
+    var nativeBase: URL?
     private var observations: [NSKeyValueObservation] = []
 
     func attach(_ web: WKWebView) {
@@ -1466,6 +1524,16 @@ final class WebNav: ObservableObject {
                 Task { @MainActor in if self?.canGoForward != v { self?.canGoForward = v } }
             },
         ]
+    }
+    /// Reload what the web view shows now, if a reload is the right way to
+    /// refresh it: anything WebKit loaded itself. A result the app fetched
+    /// and handed WebKit as bytes (nativeOrigin), still on its first page,
+    /// has no URL WebKit could reload — false, and the viewer starts over.
+    func reloadInPlace(nativeOrigin: Bool) -> Bool {
+        guard let web, let shown = web.url else { return false }
+        if nativeOrigin && (nativeBase == nil || shown == nativeBase) { return false }
+        web.reload()
+        return true
     }
     func back() { web?.goBack() }
     func forward() { web?.goForward() }
