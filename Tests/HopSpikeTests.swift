@@ -1878,6 +1878,51 @@ final class HopSpikeTests: XCTestCase {
         XCTAssertNil(cursorWalk(fromRow: 40, fromCol: 0, toRow: 2, toCol: 0, targetLineLength: 40))
     }
 
+    /// ↑ past a composer's top row is history recall (Jian: "i seem to trigger
+    /// inadverdently a lot of up arrows which show historical commands"), so
+    /// walks stay inside the composer holding the cursor.
+    func testWalksStayInsideTheComposer() {
+        let up = "\u{1b}[A"
+        // Claude: output, then the composer between two rules, cursor on its
+        // third row (row 6), then the status line.
+        let claude = [
+            "⏺ Done. The tests pass.",          // 0
+            "",                                  // 1
+            "────────────────────────────────",  // 2
+            "❯ first line of a message",         // 3
+            "  second line",                     // 4
+            "  third line",                      // 5
+            "────────────────────────────────",  // 6
+            "  ? for shortcuts",                 // 7
+        ]
+        let line: ([String]) -> (Int) -> String? = { rows in { $0 >= 0 && $0 < rows.count ? rows[$0] : nil } }
+        let room = walkRoom(line: line(claude), cursorRow: 5, altScreen: false)
+        XCTAssertEqual(room, WalkRoom(up: 2, down: 0))
+        // Up to the composer's first row: allowed.
+        XCTAssertEqual(cursorWalk(fromRow: 5, fromCol: 4, toRow: 3, toCol: 4,
+                                  targetLineLength: 25, room: room), up + up)
+        // A tap on the output above it: nothing at all — before, three ↑ went
+        // out and the last one recalled an old message.
+        XCTAssertNil(cursorWalk(fromRow: 5, fromCol: 4, toRow: 0, toCol: 4,
+                                targetLineLength: 23, room: room))
+        XCTAssertNil(cursorWalk(fromRow: 5, fromCol: 4, toRow: 7, toCol: 4,
+                                targetLineLength: 17, room: room))
+        // An empty composer has no room at all: a tap above it sends nothing.
+        let empty = ["⏺ Done.", "", "──────────────────", "❯ ", "──────────────────"]
+        let emptyRoom = walkRoom(line: line(empty), cursorRow: 3, altScreen: false)
+        XCTAssertEqual(emptyRoom, WalkRoom(up: 0, down: 0))
+        XCTAssertNil(cursorWalk(fromRow: 3, fromCol: 2, toRow: 0, toCol: 2,
+                                targetLineLength: 7, room: emptyRoom))
+        // Codex: `›` and indented rows, ended by a blank row.
+        let codex = ["• Ran the tests", "", "› fix the", "  walk", "", "  100% context left"]
+        XCTAssertEqual(walkRoom(line: line(codex), cursorRow: 3, altScreen: false), WalkRoom(up: 1, down: 0))
+        // A shell prompt: its own row only (↑ there is the previous command).
+        let shell = ["total 8", "jian@mac ~ % ls -la"]
+        XCTAssertEqual(walkRoom(line: line(shell), cursorRow: 1, altScreen: false), WalkRoom(up: 0, down: 0))
+        // An editor on the alt screen, no composer: ↑ moves its cursor — no limit.
+        XCTAssertNil(walkRoom(line: line(shell), cursorRow: 1, altScreen: true))
+    }
+
     /// A long URL broken by a TUI's own box rule — the shape that made hop
     /// "sometimes not recognize long url". The row ends at the rule, never at
     /// the grid edge, so the old full-to-edge test refused to join.

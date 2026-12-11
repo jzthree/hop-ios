@@ -560,6 +560,28 @@ func modifiedKey(_ ch: Character, shift: Bool, alt: Bool, ctrl: Bool, cmd: Bool,
 func swipeShouldCommit(lit: Bool, released: Bool) -> Bool { lit && released }
 
 
+/// How many rows an arrow walk may travel up and down from the cursor.
+///
+/// ↑ on the top row of a composer is HISTORY in every app hop drives:
+/// claude and codex both recall your earlier messages, and a shell its
+/// earlier commands. A tap on the output above the composer walked there
+/// with up to 24 ↑, so a tap meant to read, focus or raise the keyboard
+/// paged back through old messages (Jian, 2026-12-11: "i seem to trigger
+/// inadverdently a lot of up arrows which show historical commands").
+///
+/// So vertical travel stays inside the composer — the rows of the input box
+/// holding the cursor (`InputBox`). Outside a composer: on an inline screen
+/// (a shell prompt) only the cursor's own row; on an alt screen with no
+/// composer (an editor, a pager), where ↑ moves a cursor, no limit — nil.
+struct WalkRoom: Equatable { let up: Int; let down: Int }
+
+func walkRoom(line: (Int) -> String?, cursorRow: Int, altScreen: Bool) -> WalkRoom? {
+    if let box = InputBox.rows(line: line, cursorRow: cursorRow) {
+        return WalkRoom(up: cursorRow - box.start, down: box.end - cursorRow)
+    }
+    return altScreen ? nil : WalkRoom(up: 0, down: 0)
+}
+
 /// The arrow keys that walk a terminal cursor from (fromRow, fromCol) to
 /// (toRow, toCol) — hop's tap-to-position for apps that take no mouse.
 ///
@@ -584,9 +606,10 @@ func swipeShouldCommit(lit: Bool, released: Bool) -> Bool { lit && released }
 /// So the rail only has to stop a mis-tap from spraying arrows across a
 /// whole screen of scrollback; one composer's worth of travel is safe.
 func cursorWalk(fromRow: Int, fromCol: Int, toRow: Int, toCol: Int,
-                targetLineLength: Int, maxRows: Int = 24) -> String? {
+                targetLineLength: Int, maxRows: Int = 24, room: WalkRoom? = nil) -> String? {
     let dy = toRow - fromRow
     guard abs(dy) <= maxRows else { return nil }
+    if let room, dy < -room.up || dy > room.down { return nil }
     let target = max(0, min(toCol, targetLineLength))
     var seq = ""
     if dy != 0 {

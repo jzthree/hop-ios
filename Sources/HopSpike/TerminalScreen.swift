@@ -4815,13 +4815,25 @@ final class HopTermView: TerminalView {
         let t = getTerminal()
         let line = t.getLine(row: row + t.buffer.yDisp)?
             .translateToString(trimRight: true) ?? ""
+        // Up and down only within the composer: a tap on the output above it
+        // is reading, not moving — and ↑ past its top row is history.
+        let room = composerRoom()
         let walk = cursorWalk(fromRow: t.buffer.y, fromCol: t.buffer.x,
-                              toRow: row, toCol: col, targetLineLength: line.count)
+                              toRow: row, toCol: col, targetLineLength: line.count, room: room)
         if walk == nil {
             // A refused walk looks exactly like a broken feature, so say why.
-            walkMark("walk refused: r\(row) c\(col) from r\(t.buffer.y) c\(t.buffer.x) lineLen=\(line.count)")
+            walkMark("walk refused: r\(row) c\(col) from r\(t.buffer.y) c\(t.buffer.x) lineLen=\(line.count) "
+                + "room=\(room.map { "\($0.up)↑\($0.down)↓" } ?? "any")")
         }
         return walk
+    }
+
+    /// See `walkRoom`. At the live edge the screen's first row is the scroll
+    /// offset, as in the input-box edits.
+    func composerRoom() -> WalkRoom? {
+        let t = getTerminal()
+        return walkRoom(line: { t.getLine(row: $0)?.translateToString(trimRight: true) },
+                        cursorRow: t.buffer.yDisp + t.buffer.y, altScreen: remoteAltScreen)
     }
 
     private func flashTapCaret(col: Int, row: Int, cellW: CGFloat, cellH: CGFloat) {
@@ -4895,6 +4907,23 @@ final class HopTermView: TerminalView {
     /// continuous rather than one arrow per gesture.
     private var cursorPanX: CGFloat = 0
     private var cursorPanY: CGFloat = 0
+    /// The composer's room at touch-down (`walkRoom`) and the net rows walked
+    /// since: ↑ stops at the composer's top row, where it would turn into
+    /// history recall. Nil room: no composer on an alt screen — no limit.
+    private var cursorPanRoom: WalkRoom?
+    private var cursorPanRows = 0
+    /// Two fingers moving APART or TOGETHER are a pinch (text size), which
+    /// recognizes alongside this pan: its fingers' midpoint drifts, and that
+    /// drift used to go out as arrows. Once the spread changes, the gesture
+    /// is a pinch and sends nothing.
+    private var cursorPanSpread: CGFloat?
+    private var cursorPanIsPinch = false
+
+    private func touchSpread(_ g: UIGestureRecognizer) -> CGFloat? {
+        guard g.numberOfTouches == 2 else { return nil }
+        let a = g.location(ofTouch: 0, in: self), b = g.location(ofTouch: 1, in: self)
+        return hypot(a.x - b.x, a.y - b.y)
+    }
 
     @objc private func handleCursorPan(_ g: UIPanGestureRecognizer) {
         guard let handler = keyHandler else { return }
@@ -4902,10 +4931,25 @@ final class HopTermView: TerminalView {
         case .began:
             cursorPanX = 0
             cursorPanY = 0
+            cursorPanRoom = composerRoom()
+            cursorPanRows = 0
+            cursorPanSpread = touchSpread(g)
+            cursorPanIsPinch = false
             UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
         case .changed:
             let t = g.translation(in: self)
             g.setTranslation(.zero, in: self)
+            if !cursorPanIsPinch {
+                let pinching = gestureRecognizers?.contains {
+                    $0 is UIPinchGestureRecognizer && ($0.state == .began || $0.state == .changed)
+                } ?? false
+                if pinching { cursorPanIsPinch = true }
+                if let start = cursorPanSpread, let now = touchSpread(g), abs(now - start) > 16 {
+                    cursorPanIsPinch = true
+                }
+                if cursorPanIsPinch { KBLog.record("two-finger drag is a pinch: no arrows") }
+            }
+            if cursorPanIsPinch { return }
             cursorPanX += t.x
             cursorPanY += t.y
             let term = getTerminal()
@@ -4926,6 +4970,11 @@ final class HopTermView: TerminalView {
                 while abs(cursorPanY) >= cellH {
                     let down = cursorPanY > 0
                     cursorPanY -= down ? cellH : -cellH
+                    if let room = cursorPanRoom {
+                        // At the composer's edge: spend the travel, send nothing.
+                        if down ? cursorPanRows >= room.down : cursorPanRows <= -room.up { continue }
+                    }
+                    cursorPanRows += down ? 1 : -1
                     handler.scrollInput(down ? "\u{1b}[B" : "\u{1b}[A")
                 }
                 cursorPanX = 0
@@ -4933,6 +4982,8 @@ final class HopTermView: TerminalView {
         default:
             cursorPanX = 0
             cursorPanY = 0
+            cursorPanSpread = nil
+            cursorPanIsPinch = false
         }
     }
 
