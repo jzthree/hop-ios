@@ -139,7 +139,9 @@ struct SessionsView: View {
     // MARK: data
 
     private var visible: [HopSession] {
-        filterSessions(model.sessions, scope: scope, query: filter)
+        filterSessions(model.sessions, scope: scope, query: filter,
+                       folderNames: Dictionary(model.folders.map { ($0.id, $0.name) },
+                                               uniquingKeysWith: { a, _ in a }))
     }
 
     /// Attention is counted across the WHOLE fleet, not the filtered view.

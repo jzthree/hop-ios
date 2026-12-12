@@ -110,6 +110,36 @@ final class HopSpikeTests: XCTestCase {
         XCTAssertEqual(filterSessions(list, scope: .all, query: "  ").count, 3, "blank query filters nothing")
     }
 
+    /// A search ranks, best match first (Jian: "search seems bugged as first
+    /// result is shown more than one screen below") — the session named what
+    /// you typed comes first, wherever recency put it on the wall.
+    func testSearchRanksTheBestMatchFirst() {
+        // Wall order: most recent first.
+        let list = [
+            session(["name": "hop-ios", "cwd": "/Users/j/Code/hop-ios"]),
+            session(["name": "angler", "tagline": "hop wiki rewrite"]),
+            session(["name": "Accessibility-fork-hop"]),
+            session(["name": "worker", "cwd": "/Users/j/Code/hop"]),
+            session(["name": "hop", "cwd": "/Users/j/Code/hop2"]),
+            session(["name": "Hubble"]),
+        ]
+        XCTAssertEqual(filterSessions(list, scope: .all, query: "hop").map(\.name),
+                       ["hop", "hop-ios", "worker", "Accessibility-fork-hop", "angler"],
+                       "exact name, then prefix, then workdir name, then substring, then tagline")
+        // Ties keep the wall's order: four names with an "e", then two
+        // workdirs with one.
+        XCTAssertEqual(filterSessions(list, scope: .all, query: "e").map(\.name),
+                       ["angler", "Accessibility-fork-hop", "worker", "Hubble", "hop-ios", "hop"])
+        // Words are AND-terms, each free to hit a different field.
+        XCTAssertEqual(filterSessions(list, scope: .all, query: "hop2 hop").map(\.name), ["hop"])
+        // A typo still finds it, last.
+        XCTAssertEqual(filterSessions(list, scope: .all, query: "hubl").map(\.name), ["Hubble"])
+        // A folder's name finds what is filed in it.
+        let filed = [session(["name": "a"]), session(["name": "b", "folderId": "f1"])]
+        XCTAssertEqual(filterSessions(filed, scope: .all, query: "softwares",
+                                      folderNames: ["f1": "Softwares"]).map(\.name), ["b"])
+    }
+
     @MainActor
     func testServerURLNormalization() {
         // AppModel.serverURL is @AppStorage-backed and the test host IS the

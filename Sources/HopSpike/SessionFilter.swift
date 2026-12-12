@@ -94,9 +94,19 @@ func groupSessionsByFolder(_ sessions: [HopSession],
     return out
 }
 
-func filterSessions(_ sessions: [HopSession], scope: SessionScope, query: String) -> [HopSession] {
+/// The sessions a scope and a search let through. A search is RANKED, best
+/// match first, the same tiers as hop web's switcher (`termScore` in
+/// hay/apps/web/src/utils/switcherModel.ts); ties keep the wall's order.
+///
+/// It used to keep the wall's order outright, so the session you typed the
+/// name of came wherever recency put it — and on the tile wall, with the
+/// keyboard up, one row of tiles is all that shows (Jian, 2026-12-11:
+/// "search seems bugged as first result is shown more than one screen
+/// below"). Searching "hop" put hop-ios ahead of hop.
+func filterSessions(_ sessions: [HopSession], scope: SessionScope, query: String,
+                    folderNames: [String: String] = [:]) -> [HopSession] {
     let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-    return sessions.filter { s in
+    let inScope = sessions.filter { s in
         guard !s.isPort else { return false }
         switch scope {
         case .user: if s.createdBy == "agent" { return false }
@@ -108,12 +118,68 @@ func filterSessions(_ sessions: [HopSession], scope: SessionScope, query: String
         // of my working set right now", not "gone". A query means you are
         // looking for something specific, and hiding it then would just look
         // broken.
-        guard !q.isEmpty else { return !s.parked }
-        return s.name.lowercased().contains(q)
-            || s.shortCwd.lowercased().contains(q)
-            || s.runningApp.lowercased().contains(q)
-            || s.tagline.lowercased().contains(q)
+        return !q.isEmpty || !s.parked
     }
+    guard !q.isEmpty else { return inScope }
+    return rankedMatches(inScope, query: q, folderNames: folderNames)
+}
+
+/// The sessions that match, best first; ties keep the given order.
+func rankedMatches(_ sessions: [HopSession], query: String,
+                   folderNames: [String: String] = [:]) -> [HopSession] {
+    struct Hit { let index: Int; let session: HopSession; let score: Int }
+    var hits: [Hit] = []
+    for (i, s) in sessions.enumerated() {
+        let folder = s.folderId.flatMap { folderNames[$0] } ?? ""
+        let score = sessionMatchScore(s, query: query, folderName: folder)
+        if score > 0 { hits.append(Hit(index: i, session: s, score: score)) }
+    }
+    hits.sort { $0.score != $1.score ? $0.score > $1.score : $0.index < $1.index }
+    return hits.map(\.session)
+}
+
+/// How well one session matches a search, 0 for not at all. Words are
+/// AND-terms, each free to hit a different field ("hop web" finds a session
+/// named web in ~/Code/hop2), and the score is the weakest word's.
+func sessionMatchScore(_ s: HopSession, query: String, folderName: String = "") -> Int {
+    let terms = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+    guard !terms.isEmpty else { return 0 }
+    var weakest = Int.max
+    for t in terms {
+        let score = termMatchScore(s, t, folderName: folderName.lowercased())
+        if score == 0 { return 0 }
+        weakest = min(weakest, score)
+    }
+    return weakest
+}
+
+/// Exact name beats name prefix beats name substring; the home-shortened
+/// workdir is first-class ("~" ranks sessions whose workdir IS ~ above those
+/// under it); below come the user's own words (tagline, folder), the
+/// foreground app, and a typo-tolerant subsequence of the name, 3+ letters
+/// ("hubl" still finds Hubble).
+private func termMatchScore(_ s: HopSession, _ t: String, folderName: String) -> Int {
+    let name = s.name.lowercased()
+    let cwdShort = s.shortCwd.lowercased()
+    if name == t { return 100 }
+    if cwdShort == t { return 90 }
+    if name.hasPrefix(t) { return 80 }
+    if cwdShort.split(separator: "/").last.map(String.init) == t { return 70 }
+    if name.contains(t) { return 60 }
+    if cwdShort.hasPrefix(t) { return 55 }
+    if s.tagline.lowercased().contains(t) { return 50 }
+    if !folderName.isEmpty && folderName.contains(t) { return 45 }
+    if cwdShort.contains(t) || s.cwd.lowercased().contains(t) { return 40 }
+    if s.runningApp.lowercased().contains(t) { return 30 }
+    if t.count >= 3 && isSubsequence(t, of: name) { return 20 }
+    return 0
+}
+
+private func isSubsequence(_ needle: String, of hay: String) -> Bool {
+    var it = needle.makeIterator()
+    var want = it.next()
+    for c in hay where c == want { want = it.next(); if want == nil { return true } }
+    return want == nil
 }
 
 /// Sessions that should raise a notification or badge: those wanting attention,
