@@ -4742,6 +4742,9 @@ final class HopTermView: TerminalView {
     /// Diagnostics only: which tap recognizers fire, and when, relative to a hold.
     @objc private func tapObserved(_ g: UITapGestureRecognizer) {
         selectMark("tap fired ours=\(g === clickTap || g === chromeTap || g === chromeTapTwoFinger) taps=\(g.numberOfTapsRequired) touches=\(g.numberOfTouchesRequired) sel=\(selectionActive)")
+        // After a keyboard-down selection, a tap on the terminal is the
+        // usual "give me the keyboard" (the chrome's taps are not).
+        if g !== chromeTap, g !== chromeTapTwoFinger { restoreKeyboardInputs() }
     }
 
     @objc private func handleClickTap(_ g: UITapGestureRecognizer) {
@@ -6033,25 +6036,86 @@ final class HopTermView: TerminalView {
     private var holdMoved = false
 
     private var holdCell: (screenRow: Int, col: Int, yDisp: Int)?
+    /// What the hold selected first (buffer row, cols left..<right): the
+    /// fixed end while the same finger drags the other.
+    private var holdAnchor: (row: Int, left: Int, right: Int)?
+    /// The range a hold-and-drag reached, re-applied after SwiftTerm's
+    /// select() puts its own word back.
+    private var holdDragRange: (start: Position, end: Position)?
 
     /// Select the word under the held cell (SwiftTerm's word rules: letters,
     /// digits, `.` `_` `-`), at its true buffer row. A press on blank selects
     /// nothing rather than a stray range.
-    private func selectWordAtHoldCell() {
-        guard let h = holdCell else { return }
+    @discardableResult
+    private func selectWordAtHoldCell() -> (row: Int, left: Int, right: Int)? {
+        guard let h = holdCell else { return nil }
         let t = getTerminal()
         guard let line = t.getLine(row: h.screenRow + (h.yDisp - t.buffer.yDisp))?
-            .translateToString(trimRight: false) else { return }
+            .translateToString(trimRight: false) else { return nil }
         let chars = Array(line)
-        guard h.col >= 0, h.col < chars.count else { clearSelection(); return }
+        guard h.col >= 0, h.col < chars.count else { clearSelection(); return nil }
         let isWord: (Character) -> Bool = { $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-" }
-        guard isWord(chars[h.col]) else { clearSelection(); return }
+        guard isWord(chars[h.col]) else { clearSelection(); return nil }
         var left = h.col, right = h.col
         while left > 0, isWord(chars[left - 1]) { left -= 1 }
         while right < chars.count, isWord(chars[right]) { right += 1 }
         let row = h.screenRow + h.yDisp
         setSelectionRange(start: Position(col: left, row: row), end: Position(col: right, row: row))
         selectMark("hold word r\(row) c\(left)..<\(right) yDisp=\(h.yDisp) \"\(String(chars[left..<right]))\"")
+        return (row, left, right)
+    }
+
+    /// HOLD, THEN DRAG — one motion, as in every iOS text view (Jian: "the
+    /// press and select is hard to use"). The held word stays selected; the
+    /// other end follows the finger, cell by cell, by hop's own mapping.
+    private func extendHoldSelection(to p: CGPoint) {
+        guard let c = cellAt(p) else { return }
+        let t = getTerminal()
+        let anchor = holdAnchor ?? holdCell.map { (row: $0.screenRow + $0.yDisp, left: $0.col, right: $0.col + 1) }
+        guard let a = anchor else { return }
+        let row = c.row + t.buffer.yDisp
+        let range: (start: Position, end: Position)
+        if (row, c.col) >= (a.row, a.left) {
+            range = (Position(col: a.left, row: a.row),
+                     Position(col: row == a.row ? max(a.right, c.col + 1) : c.col + 1, row: row))
+        } else {
+            range = (Position(col: c.col, row: row), Position(col: a.right, row: a.row))
+        }
+        if let prev = holdDragRange, prev.start == range.start, prev.end == range.end { return }
+        holdDragRange = range
+        setSelectionRange(start: range.start, end: range.end)
+    }
+
+    /// A hold made with the keyboard DOWN must not raise it. The edit menu
+    /// needs this view to be first responder, and becoming it brought the
+    /// keyboard up mid-hold: the terminal shrank, the held word scrolled off
+    /// the top, and the handles were no longer under the finger (simulator
+    /// probe: held word38, the screen then began at word43). Focus is taken
+    /// with an empty keyboard instead; the next tap, or a resign, puts the
+    /// real one back.
+    private var quietSelectInputs: (input: UIView?, accessory: UIView?)?
+
+    private func takeFocusWithoutKeyboard() {
+        guard !isFirstResponder, quietSelectInputs == nil else { return }
+        quietSelectInputs = (inputView, inputAccessoryView)
+        inputView = UIView(frame: .zero)
+        inputAccessoryView = nil
+        selectMark("focus without keyboard")
+    }
+
+    private func restoreKeyboardInputs() {
+        guard let saved = quietSelectInputs else { return }
+        quietSelectInputs = nil
+        inputView = saved.input
+        inputAccessoryView = saved.accessory
+        if isFirstResponder { reloadInputViews() }
+        selectMark("keyboard inputs restored first=\(isFirstResponder)")
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        restoreKeyboardInputs()
+        return resigned
     }
 
     @objc private func handleSelectHold(_ g: UILongPressGestureRecognizer) {
@@ -6065,6 +6129,9 @@ final class HopTermView: TerminalView {
             keyboardWasUpAtHold = isFirstResponder
             hadSelectionAtHold = selectionActive
             holdMoved = false
+            holdAnchor = nil
+            holdDragRange = nil
+            takeFocusWithoutKeyboard()
             _ = becomeFirstResponder()
             selectHoldPoint = g.location(in: self)
             // The pressed cell in BUFFER coordinates, by hop's own mapping:
@@ -6076,6 +6143,7 @@ final class HopTermView: TerminalView {
             // scrollback, which is why Claude was fine.
             if let c = cellAt(selectHoldPoint) {
                 holdCell = (screenRow: c.row, col: c.col, yDisp: getTerminal().buffer.yDisp)
+                selectMark("hold-cell r\(c.row) c\(c.col) cell=\(String(format: "%.2fx%.2f", c.cellW, c.cellH)) originY=\(Int(bounds.origin.y)) peer=\(peerSizedGrid)")
             } else {
                 holdCell = nil
             }
@@ -6087,6 +6155,10 @@ final class HopTermView: TerminalView {
             if responds(to: NSSelectorFromString("longPress:")) {
                 perform(NSSelectorFromString("longPress:"), with: g)
             }
+            // The word lights up while the finger is still down, so the
+            // press shows what it caught (setting the range touches no
+            // recognizer, unlike select()).
+            if !hadSelectionAtHold { holdAnchor = selectWordAtHoldCell() }
             selectMark("hold-began")
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         case .changed:
@@ -6094,7 +6166,14 @@ final class HopTermView: TerminalView {
             // rides along with a drag. Note the drag so the release below
             // doesn't undo it.
             let p = g.location(in: self)
-            if hypot(p.x - selectHoldPoint.x, p.y - selectHoldPoint.y) > 12 { holdMoved = true }
+            if !holdMoved, hypot(p.x - selectHoldPoint.x, p.y - selectHoldPoint.y) > 12 {
+                holdMoved = true
+                if !hadSelectionAtHold {
+                    UIMenuController.shared.hideMenu()
+                    selectMark("hold-drag extends")
+                }
+            }
+            if holdMoved, !hadSelectionAtHold { extendHoldSelection(to: p) }
         case .ended, .cancelled:
             // Finger up: NOW select the word (the pan it installs can't hurt
             // a finished gesture). SwiftTerm's select() re-presents the
@@ -6108,6 +6187,10 @@ final class HopTermView: TerminalView {
             // The pan already extended the selection; just capture it.
             if hadSelectionAtHold && holdMoved {
                 selectMark("hold-ended on handle drag: keeping the pan's selection")
+            } else if let range = holdDragRange {
+                select(nil)              // SwiftTerm: menu + selection pan
+                setSelectionRange(start: range.start, end: range.end)   // …and what the drag reached
+                selectMark("hold-ended drag r\(range.start.row) c\(range.start.col) → r\(range.end.row) c\(range.end.col)")
             } else {
                 select(nil)              // SwiftTerm: menu + selection pan
                 selectWordAtHoldCell()   // …and the RIGHT word
@@ -6115,7 +6198,7 @@ final class HopTermView: TerminalView {
             selectMark("hold-ended sel=\(selectionActive)")
             guard selectionActive else { return }
             captureSelection()
-            if !keyboardWasUpAtHold { reshowNativeMenuAfterSettle() }
+            if !keyboardWasUpAtHold && quietSelectInputs == nil { reshowNativeMenuAfterSettle() }
             selectMark("after-hold alt=\(remoteAltScreen) mouse=\(remoteTakesMouse) captured=\(capturedSelection?.count ?? 0)")
             for ms in [150, 400, 800, 1500, 2500] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { [weak self] in
@@ -6387,6 +6470,13 @@ final class HopTermView: TerminalView {
     /// (Jian, 2026-11-11). Wait for the transition, then take it.
     private var focusAfterTransition = false
     override func becomeFirstResponder() -> Bool {
+        // Anyone asking for focus after a keyboard-down selection is asking
+        // for the keyboard — except the hold itself, mid-press.
+        if isFirstResponder, quietSelectInputs != nil,
+           !(selectHold.map { $0.state == .began || $0.state == .changed } ?? false) {
+            restoreKeyboardInputs()
+            return true
+        }
         if !isFirstResponder, let coordinator = owningController?.navigationController?.transitionCoordinator
             ?? owningController?.transitionCoordinator {
             if !focusAfterTransition {
