@@ -814,12 +814,25 @@ struct ArtifactWebView: UIViewRepresentable {
             }
         }
 
+        static let webSchemes: Set<String> = ["http", "https", "about", "data", "blob", "file", "javascript"]
+
         /// A page that sends the phone to the Mac's localhost (a Nebula
         /// link's redirect page, a link inside a report) goes to the same
         /// page through the server instead — on the phone, localhost is
         /// the phone, and the load died with "Could not connect".
         func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+            // A link a web view cannot load (an app install, mail, a phone
+            // number) goes to iOS, which can. Allowed through, it died
+            // silently: an install page's button did nothing in here (Jian:
+            // "the page works now but not the install link"; the server saw
+            // the page load twice and the manifest never asked for).
+            if let to = action.request.url, let scheme = to.scheme?.lowercased(),
+               !Self.webSchemes.contains(scheme) {
+                decisionHandler(.cancel)
+                UIApplication.shared.open(to)
+                return
+            }
             guard let to = action.request.url, let requested,
                   let server = requested.host.map({ "\(requested.scheme ?? "https")://\($0)" + (requested.port.map { ":\($0)" } ?? "") }),
                   !loopbackHosts.contains(requested.host?.lowercased() ?? ""),
