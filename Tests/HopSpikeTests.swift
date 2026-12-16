@@ -2126,7 +2126,9 @@ final class TerminalReplyTests: XCTestCase {
                                                    ["label": "Week", "percent": 91, "resetsAt": 1.0]]]],
                              agent: .claude)!
         XCTAssertEqual(a.who, "a@b.org · Max 20x")
-        XCTAssertEqual(a.usageLine(now: 2e12), "5-hour 42% · Week 0%")
+        XCTAssertEqual(a.meters.map { AgentAccount.used($0, now: 2e12) }, [42, 0])
+        XCTAssertEqual(AccountWords.meterNote(a.meters[1], now: 2e12), "100% left · reset")
+        XCTAssertEqual(a.sessions, 2)
         let out = AgentAccount(["dir": "/d", "label": "d", "login": ["loggedIn": false]], agent: .codex)!
         XCTAssertEqual(out.who, "Not signed in")
         let job = SignInJob(["id": "j", "agent": "antigravity", "dir": "/d", "state": "running",
@@ -2134,6 +2136,84 @@ final class TerminalReplyTests: XCTestCase {
         XCTAssertTrue(job.codeStep)
         XCTAssertEqual(job.status, "Waiting for the code Google shows: paste it below")
         XCTAssertFalse(SignInJob(["id": "j", "agent": "codex", "dir": "/d", "state": "running"])!.codeStep)
+    }
+
+    /// The phone's Accounts page says what hop web's does (accounts.ts):
+    /// the rotation's switches, banked resets, paid usage and its log.
+    func testAccountWords() {
+        XCTAssertEqual(AccountWords.modelLabel("claude-opus-5-5"), "Opus 5.5")
+        XCTAssertEqual(AccountWords.modelLabel("claude-opus-5-5-high"), "Opus 5.5")
+        XCTAssertEqual(AccountWords.modelLabel("fable[1m]"), "Fable")
+        XCTAssertEqual(AccountWords.modelLabel("claude-fable-5-2"), "Fable 5.2")
+        XCTAssertEqual(AccountWords.modelLabel("gemini-4-carbon-high"), "Gemini 4 Carbon")
+        XCTAssertEqual(AccountWords.modelLabel("claude-5"), "Claude 5")
+        XCTAssertEqual(AccountWords.modelLabel("gpt-5.6-sol"), "gpt-5.6-sol")
+        XCTAssertEqual(AccountWords.modelLabel(nil), "another model")
+        XCTAssertEqual(AccountWords.resetGapLabel(0), "As needed")
+        XCTAssertEqual(AccountWords.resetGapLabel(36), "36 h")
+        XCTAssertEqual(AccountWords.relativeTime(1_000_000, now: 1_005_000), "just now")
+        XCTAssertEqual(AccountWords.relativeTime(1_000_000, now: 1_000_000 + 5 * 60_000), "5m ago")
+        XCTAssertEqual(AccountWords.relativeTime(1_000_000, now: 1_000_000 + 50 * 3_600_000), "2d ago")
+
+        let idle = AgentAccount.Meter(id: "s", label: "5-hour", percent: 0, resetsAt: nil, idle: true)
+        XCTAssertEqual(AccountWords.meterNote(idle, now: 0), "not started")
+        let flat = AgentAccount.Meter(id: "w", label: "Week", percent: 58.4, resetsAt: nil, idle: false)
+        XCTAssertEqual(AccountWords.meterNote(flat, now: 0), "42% left")
+
+        let o = AccountsOverview(["autoSwitch": true, "resetGapHours": 36, "modelFallback": true,
+                                  "fallbackTo": "claude-opus-5-5", "bridged": 3,
+                                  "waiting": [["session": "s_1", "name": "room", "until": 5e12]],
+                                  "actions": [["at": 1797427148265, "kind": "move", "name": "room", "from": "fable",
+                                               "to": "claude2", "why": "signed out", "paid": true],
+                                              ["at": 1, "kind": "model", "name": "lab", "from": "a", "to": "a",
+                                               "model": "claude-opus-5-5", "back": false],
+                                              ["at": 1, "kind": "reset", "name": "lab", "from": "a", "to": "gptb"],
+                                              ["at": 1, "kind": "resume", "name": "lab", "from": "a", "to": "a"]]])
+        XCTAssertTrue(o.autoSwitch)
+        XCTAssertEqual(o.resetGapHours, 36)
+        XCTAssertEqual(o.bridged, 3)
+        XCTAssertEqual(o.actions.count, 4)
+        XCTAssertEqual(o.actions[0].at, 1797427148265)
+        let move = AccountWords.actionText(o.actions[0])
+        XCTAssertEqual(move.lead + " " + move.name + move.rest, "Moved room from fable to claude2 — fable was spending paid credits")
+        let model = AccountWords.actionText(o.actions[1])
+        XCTAssertEqual(model.lead + " " + model.name + model.rest,
+                       "Continued lab on Opus 5.5 — no account had usage left for its own model")
+        let reset = AccountWords.actionText(o.actions[2])
+        XCTAssertEqual(reset.lead + " " + reset.name + reset.rest, "Spent a banked reset on gptb for lab")
+        let told = AccountWords.actionText(o.actions[3])
+        XCTAssertEqual(told.lead + " " + told.name + told.rest, "Told lab to continue on a")
+        XCTAssertTrue(AccountWords.waitingLine(o.waiting, now: 0)
+            .hasPrefix("room is stopped at a limit with no account to move to — the first limit resets "))
+        XCTAssertEqual(AccountWords.waitingLine([], now: 0), "")
+        let two = [AccountsOverview.Waiting(name: "a", until: nil, held: nil),
+                   AccountsOverview.Waiting(name: "b", until: 10, held: 10)]
+        XCTAssertTrue(AccountWords.waitingLine(two, now: 0).contains("— the next banked reset is spent"))
+        XCTAssertTrue(AccountWords.waitingLine(two, now: 0).hasPrefix("2 sessions are"))
+
+        // Codex: banked resets, and paid credits past the limit.
+        let codex = AgentAccount(["dir": "/d", "label": "gptb", "pooled": false, "spendFirst": true,
+                                  "login": ["loggedIn": true],
+                                  "usage": ["resets": 2, "resetsExpire": [5, 9e12], "ordinaryAllowed": false,
+                                            "credits": ["has": true, "unlimited": false, "balance": 1234.4],
+                                            "meters": [["id": "week", "label": "Week", "percent": 100]]]],
+                                 agent: .codex)!
+        XCTAssertEqual(codex.pooled, false)
+        XCTAssertTrue(codex.spendFirst)
+        XCTAssertTrue(codex.resetsLine(now: 10).hasPrefix("2 banked resets · the first expires "))
+        XCTAssertEqual(codex.paidLine(now: 10), "Past its limit: its sessions run on paid credits (1,234 left).")
+        let fine = AgentAccount(["dir": "/e", "label": "e", "login": ["loggedIn": true],
+                                 "usage": ["resets": 0, "ordinaryAllowed": true,
+                                           "meters": [["label": "Week", "percent": 30]]]], agent: .codex)!
+        XCTAssertEqual(fine.resetsLine(now: 0), "")
+        XCTAssertEqual(fine.paidLine(now: 0), "")
+        XCTAssertNil(fine.pooled)
+        let claude = AgentAccount(["dir": "/f", "label": "f", "login": ["loggedIn": true],
+                                   "usage": ["extra": ["enabled": true, "reached": false],
+                                             "meters": [["label": "5-hour", "percent": 100, "resetsAt": 9e12]]]],
+                                  agent: .claude)!
+        XCTAssertEqual(claude.paidLine(now: 0), "Past its limit: its sessions run on paid extra usage.")
+        XCTAssertEqual(AgentAccountsView.shortPath("/Users/jz/.claude_fable"), "~/.claude_fable")
     }
 
     func testPinnedApps() {
