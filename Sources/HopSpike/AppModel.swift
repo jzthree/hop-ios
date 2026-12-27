@@ -743,6 +743,52 @@ final class AppModel: ObservableObject {
         return ok
     }
 
+    /// A POST whose answer matters: (status code, body).
+    func postJSON(_ path: String, _ body: [String: Any]) async -> (Int, [String: Any]) {
+        guard let url = baseURL?.appendingPathComponent(path) else { return (0, [:]) }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("user", forHTTPHeaderField: "x-hop-actor")
+        if let token = accessToken { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        guard let (data, resp) = try? await urlSession.data(for: req) else { return (0, [:]) }
+        let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        return ((resp as? HTTPURLResponse)?.statusCode ?? 0, obj)
+    }
+
+    /// The queue card's buttons (hop web's queueOp). Returns what to tell
+    /// the person, or nil when there is nothing to say.
+    func queueOp(_ op: String, id: String, text: String? = nil) async -> String? {
+        var body: [String: Any] = ["id": id]
+        if let text { body["text"] = text }
+        let (code, obj) = await postJSON(op == "cancel" ? "api/checkbacks/cancel" : "api/queue/\(op)", body)
+        await refreshSessions(silent: true)
+        if code == 0 { return "Couldn't reach the host" }
+        if !(200..<300).contains(code) { return (obj["error"] as? String) ?? "That didn't work" }
+        if op == "now", obj["status"] as? String == "queued", let r = obj["reason"] as? String { return "Not sent yet: \(r)" }
+        return nil
+    }
+
+    /// Send what is typed in the agent's box when its turn ends (Tab while it
+    /// works; hop web's queueTypedInput). Returns the notice to show.
+    func queueTypedInput(room: String, viaTab: Bool) async -> String? {
+        var body: [String: Any] = ["name": room]
+        if viaTab { body["key"] = "tab" }
+        let (code, obj) = await postJSON("api/sessions/queue-input", body)
+        if code == 0 { return "Couldn't queue it" }
+        if !(200..<300).contains(code) { return (obj["error"] as? String) ?? "Couldn't queue it" }
+        await refreshSessions(silent: true)
+        switch obj["status"] as? String {
+        case "empty": return "Nothing typed to send later"
+        case "queued-in-agent": return "Queued in Codex: it goes when this turn ends"
+        case "queued":
+            if let w = obj["warning"] as? String { return "Queued. \(w)" }
+            return "Queued: it goes when this turn ends"
+        default: return nil   // "sent" or "passed": it went as Enter or Tab would
+        }
+    }
+
     private func post(_ path: String, _ body: [String: Any]) async -> Bool {
         guard let url = baseURL?.appendingPathComponent(path) else { return false }
         var req = URLRequest(url: url)
@@ -1366,6 +1412,38 @@ struct HopFolder: Identifiable, Equatable {
 }
 
 /// A session's published results, as the sessions list reports them.
+/// A message hop holds until the agent's turn ends (the session list's
+/// `queued`; hop web's QueueCard.tsx).
+struct QueuedMessage: Identifiable, Equatable {
+    let id: String
+    let from: String?
+    let message: String
+    let note: String?
+    /// "mixed": typing joined it in the box, so it was left unsent; "held".
+    let paused: String?
+    let failed: Bool
+    let sending: Bool
+
+    init?(json o: [String: Any]) {
+        guard let id = o["id"] as? String, let message = o["message"] as? String else { return nil }
+        self.id = id; self.message = message
+        from = o["from"] as? String
+        note = o["note"] as? String
+        paused = o["paused"] as? String
+        failed = (o["failed"] as? Bool) ?? false
+        sending = (o["sending"] as? Bool) ?? false
+    }
+
+    /// Why it has not gone yet (QueueCard.tsx stateLine).
+    func state(agent: String) -> String {
+        if sending { return "typing it now…" }
+        if failed { return note ?? "it would not send" }
+        if paused == "mixed" { return "typing joined it in the input box, so it was not sent. Check the box (hop drops it after a day)." }
+        if paused == "held" { return "on hold — it will not send by itself; Send now, or Cancel (hop drops it after a day)" }
+        return note ?? "sends when \(agent)'s turn ends"
+    }
+}
+
 struct ViewSummary {
     let count: Int
     /// Epoch seconds of the newest publish — the only number "new" needs.
@@ -1454,6 +1532,8 @@ enum ViewSeen {
 }
 
 struct HopSession: Identifiable {
+    /// Messages hop holds for this agent until its turn ends.
+    var queued: [QueuedMessage] = []
     let name: String
     let internalName: String
     let cwd: String
@@ -1596,6 +1676,7 @@ struct HopSession: Identifiable {
         tagline = (json["tagline"] as? String) ?? ""
         folderId = json["folderId"] as? String
         views = ViewSummary(json: json["views"] as? [String: Any])
+        queued = ((json["queued"] as? [[String: Any]]) ?? []).compactMap(QueuedMessage.init(json:))
     }
 
     var shortCwd: String {

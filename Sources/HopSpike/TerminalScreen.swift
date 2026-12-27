@@ -142,6 +142,7 @@ struct TerminalHostView: View {
     @ObservedObject private var network = NetworkConditions.shared
     @State private var controlAction: ControlAction?
     @State private var toast: String?
+    @State private var queueCollapsed = false
     /// Where floating status UI (outage banner, "take mine") may start: just
     /// under the bar when it's shown (its measured height includes the
     /// island inset), else just under the island.
@@ -788,6 +789,18 @@ struct TerminalHostView: View {
             // Back from the viewer: seen-state changed under the card.
             .onChange(of: artifactViewing == nil) { _, closed in if closed { floatTick += 1 } }
             .onChange(of: liveSession.views?.latestAt) { _, _ in checkNewDelivery() }
+            // Messages hop holds until the turn ends (hop web's QueueCard).
+            .overlay(alignment: .topTrailing) {
+                if !liveSession.queued.isEmpty {
+                    QueueCard(items: liveSession.queued,
+                              agent: liveSession.agentApp.isEmpty ? "the agent" : liveSession.agentApp.capitalized,
+                              collapsed: $queueCollapsed,
+                              act: { op, id, text in await model.queueOp(op, id: id, text: text) },
+                              notice: { toast = $0 })
+                        .padding(.top, 6).padding(.trailing, 8)
+                }
+            }
+            .onChange(of: liveSession.queued.count) { old, new in if new > old { queueCollapsed = false } }
             .overlay(alignment: .top) {
                 if fullNameShown {
                     VStack(alignment: .leading, spacing: 4) {
@@ -2404,6 +2417,13 @@ struct TerminalScreen: UIViewRepresentable {
         // auto-scaled. autoScale only changes how we DRAW.
         context.coordinator.observeOnly = fitWidth
         context.coordinator.autoScaling = autoScale
+        context.coordinator.tabQueues = { [model, room] in
+            let s = model.sessions.first { $0.internalName == room }
+            return ["claude", "antigravity"].contains(s?.agent ?? "") && s?.agentPhase == "working"
+        }
+        context.coordinator.queueTyped = { [model, room, onToast] in
+            Task { if let n = await model.queueTypedInput(room: room, viaTab: true) { onToast(n) } }
+        }
         if !fitWidth && !autoScale { context.coordinator.fitNudges = 0 }
         var size = CGFloat(fontSize)
         if fitWidth || autoScale {
@@ -2527,6 +2547,10 @@ struct TerminalScreen: UIViewRepresentable {
         /// backoff is pending, nil once live again. Production apps don't
         /// leave a frozen screen wordless.
         var onRetryState: (Date?, Int) -> Void = { _, _ in }
+        /// hop's Tab: in a Claude or Antigravity session that is working, Tab
+        /// queues what is typed until the turn ends (Codex does it itself).
+        var tabQueues: () -> Bool = { false }
+        var queueTyped: () -> Void = {}
         private var isLive = false
         /// A peer holds the PTY size (we adopted theirs). While true, layout
         /// changes do NOT re-send our fitted size: every keyboard show/hide
@@ -3755,6 +3779,11 @@ struct TerminalScreen: UIViewRepresentable {
         }
 
         func accessoryKey(_ key: AccessoryKey, isRepeat: Bool) {
+            if key == .tab, !isRepeat, tabQueues() {
+                queueTyped()
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                return
+            }
             switch key {
             case .ctrl:
                 ctrlArmed.toggle()

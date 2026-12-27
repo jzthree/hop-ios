@@ -76,6 +76,10 @@ struct SessionsView: View {
     @AppStorage(AppAppearance.key) private var appearanceRaw = AppAppearance.dark.rawValue
     @State private var showAgentAccounts = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "accounts"
     @State private var showUsage = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "usage"
+    /// Dev only: the queue card over a blank page, on a real session's queue,
+    /// with its buttons inert — a look without opening (resizing) a terminal.
+    @State private var showQueueDev = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "queue"
+    @State private var queueDevCollapsed = false
     /// The accounts, read for the wall's usage pies and the Usage screen.
     @StateObject private var usageStore = AgentAccountsStore(base: nil, token: nil)
     @State private var usageNow = Date().timeIntervalSince1970 * 1000
@@ -1171,6 +1175,16 @@ struct SessionsView: View {
                 .sheet(isPresented: $showCodexApp) {
                     CodexAppSheet { name in model.requestedSession = name }
                         .environmentObject(model)
+                }
+                .sheet(isPresented: $showQueueDev) {
+                    if let q = model.sessions.first(where: { !$0.queued.isEmpty }) {
+                        VStack(alignment: .trailing) {
+                            Text(q.name).font(.caption.monospaced())
+                            QueueCard(items: q.queued, agent: q.agentApp.capitalized, collapsed: $queueDevCollapsed,
+                                      act: { op, _, _ in "dev: \(op) not sent" }, notice: { _ in })
+                            Spacer()
+                        }.padding()
+                    } else { Text("Nothing queued") }
                 }
                 .sheet(isPresented: $showUsage) {
                     UsageView(store: usageStore,
