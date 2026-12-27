@@ -41,6 +41,10 @@ struct AgentAccount: Identifiable, Equatable {
         let percent: Double
         let resetsAt: Double?
         let idle: Bool
+        /// A limit of one model only (Claude's Fable week), not the account's.
+        var scoped: Bool = false
+        /// "5h", "week", …: orders the usage table's columns.
+        var window: String = ""
     }
     struct Credits: Equatable { let has: Bool; let unlimited: Bool; let balance: Double? }
     let agent: AgentKind
@@ -97,7 +101,10 @@ struct AgentAccount: Identifiable, Equatable {
             return Meter(id: (m["id"] as? String) ?? "\(i)", label: label,
                          percent: num(m["percent"]) ?? 0,
                          resetsAt: num(m["resetsAt"]),
-                         idle: (m["idle"] as? Bool) ?? false)
+                         idle: (m["idle"] as? Bool) ?? false,
+                         scoped: (m["model"] as? String).map { !$0.isEmpty } ?? false
+                            || !((m["models"] as? [Any]) ?? []).isEmpty,
+                         window: (m["window"] as? String) ?? "")
         }
         resets = Int(num(usage?["resets"]) ?? 0)
         resetsExpire = ((usage?["resetsExpire"] as? [Any]) ?? []).compactMap(num)
@@ -380,8 +387,8 @@ final class AgentAccountsStore: ObservableObject {
     @Published var notice: String?
     @Published var busy = false
 
-    private let base: URL?
-    private let token: String?
+    private var base: URL?
+    private var token: String?
     /// Its own session: a fresh reading asks every CLI and can outlast the
     /// app's 25-second cap. Same cookie jar.
     private let http: URLSession = {
@@ -395,6 +402,11 @@ final class AgentAccountsStore: ObservableObject {
     private var poll: Task<Void, Never>?
 
     init(base: URL?, token: String?) { self.base = base; self.token = token }
+    /// Point a store made before the server was known (the wall's) at it.
+    func configure(base: URL?, token: String?) { self.base = base; self.token = token }
+    /// For the Usage screen's own reads.
+    var baseURL: URL? { base }
+    var bearer: String? { token }
 
     private func request(_ path: String, body: [String: Any]? = nil) async -> (Int, [String: Any]) {
         guard let base, var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return (0, [:]) }

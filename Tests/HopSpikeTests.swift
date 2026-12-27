@@ -2357,4 +2357,35 @@ final class TerminalReplyTests: XCTestCase {
         XCTAssertEqual(b?.start, Position(col: 6, row: 0))
         XCTAssertEqual(b?.end, Position(col: 11, row: 0))
     }
+
+    // MARK: usage (the Mac's ⌘⇧U, utils/usage.ts)
+
+    func testUsageGroupsAndPies() {
+        func acct(_ dir: String, _ email: String?, _ meters: [[String: Any]], kind: AgentKind = .claude, pooled: Bool? = true) -> AgentAccount {
+            var o: [String: Any] = ["dir": dir, "label": dir, "isDefault": false, "sessions": 1,
+                                    "usage": ["meters": meters], "usageAt": 1_000_000.0]
+            if let email { o["login"] = ["loggedIn": true, "email": email] }
+            if let pooled { o["pooled"] = pooled }
+            return AgentAccount(o, agent: kind)!
+        }
+        let five: [String: Any] = ["label": "5-hour", "window": "5h", "percent": 30.0]
+        let week: [String: Any] = ["label": "Week", "window": "week", "percent": 90.0]
+        let fable: [String: Any] = ["label": "Fable week", "window": "week", "percent": 10.0, "model": "fable"]
+        // Two folders on one login are one row; a third login is its own.
+        let list = [acct("a", "x@y.com", [five, week, fable]), acct("b", "X@y.com", []), acct("c", "z@y.com", [five])]
+        let groups = UsageMath.groups(list)
+        XCTAssertEqual(groups.map(\.name), ["x@y.com", "z@y.com"])
+        XCTAssertEqual(groups[0].sessions, 2)
+        XCTAssertEqual(groups[0].account.dir, "a", "the folder with a reading speaks for the login")
+        // Claude: the fullest account-wide window, and the model-scoped one apart.
+        let mark = UsageMath.mark(groups[0].account, now: 1_000_000)
+        XCTAssertEqual(mark.pies.map(\.used), [90, 10])
+        XCTAssertEqual(mark.pies.map(\.scoped), [false, true])
+        // Columns: short windows first.
+        XCTAssertEqual(UsageMath.columns(list), ["5-hour", "Week", "Fable week"])
+        // Out of rotation: no pie on the wall.
+        XCTAssertEqual(UsageMath.marks([.claude: [acct("d", "q@y.com", [five], pooled: false)]], now: 0).count, 0)
+        XCTAssertEqual(UsageMath.tokens(1_234_567), "1.2M")
+        XCTAssertEqual(UsageMath.dollars(1234.4), "$1,234")
+    }
 }

@@ -75,6 +75,11 @@ struct SessionsView: View {
     /// Dark / Light / Match iPhone — its one home is this menu (Appearance.swift).
     @AppStorage(AppAppearance.key) private var appearanceRaw = AppAppearance.dark.rawValue
     @State private var showAgentAccounts = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "accounts"
+    @State private var showUsage = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "usage"
+    /// The accounts, read for the wall's usage pies and the Usage screen.
+    @StateObject private var usageStore = AgentAccountsStore(base: nil, token: nil)
+    @State private var usageNow = Date().timeIntervalSince1970 * 1000
+    private var usageMarks: [UsageMath.Mark] { UsageMath.marks(usageStore.accounts, now: usageNow) }
     @State private var showAccount = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "account"
     @State private var showCodexApp = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "codex"
     @State private var showAllCheckbacks = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "scheduled"
@@ -885,9 +890,18 @@ struct SessionsView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        // The hare was decoration; its place holds every login's usage now,
+        // as the Mac's menu-bar mark (a tap opens Usage). The hare stays
+        // until the first reading comes back.
         ToolbarItem(placement: .topBarLeading) {
-            Image(systemName: "hare.fill").foregroundStyle(Color.hopPurple)
-                .accessibilityHidden(true)          // decoration, not a control
+            if usageMarks.isEmpty {
+                Image(systemName: "hare.fill").foregroundStyle(Color.hopPurple)
+                    .accessibilityHidden(true)
+            } else {
+                Button { showUsage = true } label: { UsageGlance(marks: usageMarks) }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("usage glance")
+            }
         }
         // The summary IS the title: "hop" said nothing while a whole row
         // below said the useful thing over blank space. Not a button: catch
@@ -967,6 +981,9 @@ struct SessionsView: View {
                 }
                 // Claude Code, Codex and Antigravity logins on the host:
                 // who each is, how full, and signing one in from the phone.
+                Button { showUsage = true } label: {
+                    Label("Usage", systemImage: "chart.pie")
+                }
                 Button { showAgentAccounts = true } label: {
                     Label("Agent accounts", systemImage: "person.2.badge.key")
                 }
@@ -1155,6 +1172,17 @@ struct SessionsView: View {
                     CodexAppSheet { name in model.requestedSession = name }
                         .environmentObject(model)
                 }
+                .sheet(isPresented: $showUsage) {
+                    UsageView(store: usageStore,
+                              openAccounts: {
+                                  showUsage = false
+                                  Task { try? await Task.sleep(for: .milliseconds(400)); showAgentAccounts = true }
+                              },
+                              openSession: { room in
+                                  showUsage = false
+                                  model.requestedSession = room
+                              })
+                }
                 .sheet(isPresented: $showAgentAccounts) {
                     AgentAccountsView(base: model.baseURL, token: model.accessToken)
                         .environmentObject(model)
@@ -1274,6 +1302,17 @@ struct SessionsView: View {
                     model.reconcileSwipeOrder(fullResort: true)
                 }
                 .task { await openPendingSession() }
+                // The usage pies: the last reading each minute (cheap — the
+                // host reads the agents itself; a fresh read is a pull-down
+                // in Usage).
+                .task {
+                    while !Task.isCancelled {
+                        usageStore.configure(base: model.baseURL, token: model.accessToken)
+                        await usageStore.load()
+                        usageNow = Date().timeIntervalSince1970 * 1000
+                        try? await Task.sleep(for: .seconds(60))
+                    }
+                }
                 .task {
                     await model.loadAgentHomes()
                     desktopReady = await model.desktopAvailable()
