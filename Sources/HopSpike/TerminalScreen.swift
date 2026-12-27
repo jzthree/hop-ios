@@ -142,7 +142,7 @@ struct TerminalHostView: View {
     @ObservedObject private var network = NetworkConditions.shared
     @State private var controlAction: ControlAction?
     @State private var toast: String?
-    @State private var queueCollapsed = false
+    @State private var queueCollapsed = true
     /// Where floating status UI (outage banner, "take mine") may start: just
     /// under the bar when it's shown (its measured height includes the
     /// island inset), else just under the island.
@@ -800,7 +800,6 @@ struct TerminalHostView: View {
                         .padding(.top, 6).padding(.trailing, 8)
                 }
             }
-            .onChange(of: liveSession.queued.count) { old, new in if new > old { queueCollapsed = false } }
             .overlay(alignment: .top) {
                 if fullNameShown {
                     VStack(alignment: .leading, spacing: 4) {

@@ -18,13 +18,26 @@ struct QueueCard: View {
 
     var body: some View {
         if collapsed {
+            // Folded (the default): one row — the count and the first message.
             Button { collapsed = false } label: {
-                Label("\(items.count)", systemImage: "hourglass")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(.ultraThinMaterial, in: Capsule())
+                HStack(spacing: 6) {
+                    Image(systemName: "hourglass")
+                    Text("\(items.count) queued").fontWeight(.semibold).monospacedDigit()
+                    if let q = items.first {
+                        Text("· \(q.from ?? "you"): \(q.message)")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.tail)
+                    }
+                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                }
+                .font(.caption)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .frame(maxWidth: 360, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(.ultraThinMaterial, in: Capsule())
             }
-            .accessibilityLabel("\(items.count) queued")
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(items.count) queued — show")
             .accessibilityIdentifier("queue chip")
         } else {
             card

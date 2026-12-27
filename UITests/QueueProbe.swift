@@ -11,10 +11,11 @@ final class QueueProbe: XCTestCase {
         app.launchEnvironment["HOP_DEV_SHEET"] = "queue"
         app.launchArguments += ["-hop-ui-testing"]
         app.launch()
-        XCTAssertTrue(app.buttons["Hide queued messages"].waitForExistence(timeout: 40))
+        let chip = app.buttons["queue chip"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 40))
         sleep(1)
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: out + "/queue-0.png"))
-        app.buttons["Hide queued messages"].tap(); sleep(1)
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: out + "/queue-1-chip.png"))
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: out + "/queue-0-folded.png"))
+        chip.tap(); sleep(1)
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: out + "/queue-1-open.png"))
     }
 }

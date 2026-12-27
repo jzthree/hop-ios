@@ -79,7 +79,7 @@ struct SessionsView: View {
     /// Dev only: the queue card over a blank page, on a real session's queue,
     /// with its buttons inert — a look without opening (resizing) a terminal.
     @State private var showQueueDev = ProcessInfo.processInfo.environment["HOP_DEV_SHEET"] == "queue"
-    @State private var queueDevCollapsed = false
+    @State private var queueDevCollapsed = true
     /// The accounts, read for the wall's usage pies and the Usage screen.
     @StateObject private var usageStore = AgentAccountsStore(base: nil, token: nil)
     @State private var usageNow = Date().timeIntervalSince1970 * 1000
