@@ -96,6 +96,8 @@ final class HopSpikeTests: XCTestCase {
         XCTAssertEqual(filterSessions(list, scope: .user, query: "").map(\.name), ["mine", "legacy"])
         XCTAssertEqual(filterSessions(list, scope: .agent, query: "").map(\.name), ["worker"])
         XCTAssertEqual(filterSessions(list, scope: .all, query: "").count, 3)
+        // A search looks past the picker: an agent's session is found under You.
+        XCTAssertEqual(filterSessions(list, scope: .user, query: "worker").map(\.name), ["worker"])
     }
 
     func testFilterMatchesNameCwdProcessAndTagline() {

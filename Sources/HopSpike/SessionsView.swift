@@ -148,15 +148,9 @@ struct SessionsView: View {
     /// Counting only what's on screen meant filtering to one project could
     /// report "nothing waiting on you" while a session in another project was
     /// waiting — the summary quietly agreeing with whatever you'd narrowed to.
-    /// Search runs server-side across everything; the scope picker is a local
-    /// choice the server never hears about. Reconcile them here.
-    private var inScopeMatches: [ContentMatch] {
-        let allowed = Set(filterSessions(model.sessions, scope: scope, query: "")
-            .map(\.internalName))
-        return contentMatches.filter { allowed.contains($0.internalName) }
-    }
-
-    private var outOfScopeMatches: Int { contentMatches.count - inScopeMatches.count }
+    /// Output matches from every session: a search ignores the You / Agents
+    /// picker, as the name matches above do.
+    private var inScopeMatches: [ContentMatch] { contentMatches }
 
     /// Parked sessions are left out on purpose: they don't ring the phone (see
     /// `alertable`), so counting them here would promise a bell that never
@@ -753,7 +747,7 @@ struct SessionsView: View {
                     }
                 }
             }
-            if !inScopeMatches.isEmpty || outOfScopeMatches > 0 {
+            if !inScopeMatches.isEmpty {
                 Section {
                     ForEach(inScopeMatches) { match in
                         NavigationLink(value: match.internalName) {
@@ -769,15 +763,6 @@ struct SessionsView: View {
                     }
                 } header: {
                     Text("Found in output")
-                } footer: {
-                    // The scope picker filters the list, and the server-side
-                    // search doesn't know about it. Silently showing agent
-                    // sessions while scoped to You is confusing; silently
-                    // HIDING them is worse — you'd conclude the text isn't
-                    // anywhere. So filter, and say what was filtered.
-                    if outOfScopeMatches > 0 {
-                        Text("\(outOfScopeMatches) more in other scopes")
-                    }
                 }
             }
             if visible.isEmpty && contentMatches.isEmpty {

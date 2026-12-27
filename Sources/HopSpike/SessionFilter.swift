@@ -94,7 +94,7 @@ func groupSessionsByFolder(_ sessions: [HopSession],
     return out
 }
 
-/// The sessions a scope and a search let through. A search is RANKED, best
+/// The sessions a scope and a search let through (a search ignores the scope). A search is RANKED, best
 /// match first, the same tiers as hop web's switcher (`termScore` in
 /// hay/apps/web/src/utils/switcherModel.ts); ties keep the wall's order.
 ///
@@ -108,11 +108,13 @@ func filterSessions(_ sessions: [HopSession], scope: SessionScope, query: String
     let q = query.trimmingCharacters(in: .whitespaces).lowercased()
     let inScope = sessions.filter { s in
         guard !s.isPort else { return false }
-        switch scope {
-        case .user: if s.createdBy == "agent" { return false }
-        case .agent: if s.createdBy != "agent" { return false }
-        case .all: break
-        }
+        // A search looks through EVERY session, whatever the You / Agents
+        // picker says — the same reason parked ones are searchable below.
+        // Scoped, a session an agent started (tx-search22-C) was simply not
+        // there under You, and its name search came back empty (Jian,
+        // 2026-12-26: "often a empty result while it should return
+        // something").
+        if q.isEmpty && !matchesScope(s.createdBy, scope) { return false }
         // Parked sessions are hidden from BROWSING but still SEARCHABLE, which
         // is exactly how hop's own switcher treats them: parking is "not part
         // of my working set right now", not "gone". A query means you are

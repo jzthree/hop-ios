@@ -49,7 +49,7 @@ struct SessionDrawer: View {
     private var visible: [HopSession] {
         let q = filter.trimmingCharacters(in: .whitespaces)
         let inScope = model.sessions
-            .filter { !$0.isPort && matchesScope($0.createdBy, scope) }
+            .filter { !$0.isPort && (!q.isEmpty || matchesScope($0.createdBy, scope)) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         guard !q.isEmpty else { return inScope }
         let folderNames = Dictionary(model.folders.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
