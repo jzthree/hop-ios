@@ -669,15 +669,27 @@ struct ArtifactWebView: UIViewRepresentable {
     /// A view page opened to be read (not the floating preview, a thumbnail,
     /// a download or a share): hop then appends its Reply button and keeps
     /// data-hop-save controls (hop2 ed02f16). Only on /view/…/inline.
-    static func wantsPageExtras(_ url: URL, interactive: Bool) -> Bool {
-        interactive && url.path.hasPrefix("/view/") && url.path.hasSuffix("/inline")
+    /// "2" for HTML: the app hands WebKit bytes without their headers, so hop
+    /// puts its walls in the bytes — a page with scripts comes framed in a
+    /// sandboxed srcdoc iframe, one without carries a CSP meta (hop2 db333fb).
+    static func pageBase(_ url: URL) -> URL {
+        guard url.path.hasPrefix("/view/"), url.path.hasSuffix("/inline"),
+              var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        c.path = String(url.path.dropLast("/inline".count))
+        return c.url ?? url
     }
 
-    static func load(_ url: URL, into web: WKWebView, page: Bool = false) {
+    static func pageHeader(_ url: URL, interactive: Bool) -> String? {
+        guard interactive, url.path.hasPrefix("/view/"), url.path.hasSuffix("/inline") else { return nil }
+        let ext = ((String(url.path.dropLast("/inline".count))) as NSString).pathExtension.lowercased()
+        return ext == "html" || ext == "htm" ? "2" : "1"
+    }
+
+    static func load(_ url: URL, into web: WKWebView, page: String? = nil) {
         let cookies = (HTTPCookieStorage.shared.cookies(for: url) ?? []).filter { $0.name == "tunnel_session" }
         var req = URLRequest(url: url)
         req.timeoutInterval = 30
-        if page { req.setValue("1", forHTTPHeaderField: "X-Hop-Page") }
+        if let page { req.setValue(page, forHTTPHeaderField: "X-Hop-Page") }
         HTTPCookie.requestHeaderFields(with: cookies).forEach { req.setValue($1, forHTTPHeaderField: $0) }
         var fired = false
         let go = { [weak web] in
@@ -700,7 +712,15 @@ struct ArtifactWebView: UIViewRepresentable {
         // automatic adjustment the page carried BOTH the safe-area inset and
         // the bar inset, and opened with a band of surface above the h1.
         uiView.scrollView.contentInsetAdjustmentBehavior = .never
-        if uiView.scrollView.contentInset.top != topInset {
+        // Tell WebKit the bar covers the top, rather than pushing the content
+        // down: with a scroll inset, the page's layout viewport still ran the
+        // full height, so anything it pinned to the bottom (hop's Reply
+        // button) sat a bar's height below the screen.
+        if #available(iOS 26.0, *) {
+            if uiView.obscuredContentInsets.top != topInset {
+                uiView.obscuredContentInsets = UIEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
+            }
+        } else if uiView.scrollView.contentInset.top != topInset {
             let wasAtTop = uiView.scrollView.contentOffset.y <= -uiView.scrollView.contentInset.top + 1
             uiView.scrollView.contentInset.top = topInset
             uiView.scrollView.verticalScrollIndicatorInsets.top = topInset
@@ -759,7 +779,7 @@ struct ArtifactWebView: UIViewRepresentable {
             loading = true
             guard ArtifactWebView.fetchesNatively(url) else {
                 stage("Opening")
-                ArtifactWebView.load(url, into: web, page: ArtifactWebView.wantsPageExtras(url, interactive: interactive))
+                ArtifactWebView.load(url, into: web, page: ArtifactWebView.pageHeader(url, interactive: interactive))
                 armWatchdog(seconds: 35, web)
                 return
             }
@@ -770,8 +790,8 @@ struct ArtifactWebView: UIViewRepresentable {
                 var req = URLRequest(url: url)
                 req.timeoutInterval = 30    // of silence, not of a whole download
                 req.cachePolicy = .reloadIgnoringLocalCacheData
-                if ArtifactWebView.wantsPageExtras(url, interactive: self?.interactive ?? false) {
-                    req.setValue("1", forHTTPHeaderField: "X-Hop-Page")
+                if let h = ArtifactWebView.pageHeader(url, interactive: self?.interactive ?? false) {
+                    req.setValue(h, forHTTPHeaderField: "X-Hop-Page")
                 }
                 let meter = Task { [weak self] in
                     while !Task.isCancelled {
@@ -791,10 +811,15 @@ struct ArtifactWebView: UIViewRepresentable {
                     }
                     self.fetch = nil
                     self.stage("Rendering")
-                    self.nav?.nativeBase = resp.url ?? url
+                    // The page's address without /inline, as a browser's
+                    // frame has it: "other.html" then means the view beside
+                    // it (/view/<s>/other.html). Under /inline it meant
+                    // /view/<s>/this.html/other.html, which hop does not have.
+                    let base = ArtifactWebView.pageBase(resp.url ?? url)
+                    self.nav?.nativeBase = base
                     web.load(data, mimeType: resp.mimeType ?? "text/html",
                              characterEncodingName: resp.textEncodingName ?? "utf-8",
-                             baseURL: resp.url ?? url)
+                             baseURL: base)
                     self.armWatchdog(seconds: 12, web)
                 } catch {
                     guard !Task.isCancelled, let self, self.requested == url else { return }

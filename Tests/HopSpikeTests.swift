@@ -2388,4 +2388,14 @@ final class TerminalReplyTests: XCTestCase {
         XCTAssertEqual(UsageMath.tokens(1_234_567), "1.2M")
         XCTAssertEqual(UsageMath.dollars(1234.4), "$1,234")
     }
+
+    func testViewPageHeaderAndBase() {
+        let u = URL(string: "https://h.example/view/s_1/a.html/inline")!
+        XCTAssertEqual(ArtifactWebView.pageHeader(u, interactive: true), "2")
+        XCTAssertNil(ArtifactWebView.pageHeader(u, interactive: false), "no extras in the floating preview")
+        XCTAssertEqual(ArtifactWebView.pageHeader(URL(string: "https://h.example/view/s_1/n.md/inline")!, interactive: true), "1")
+        XCTAssertNil(ArtifactWebView.pageHeader(URL(string: "https://h.example/view/s_1/a.html")!, interactive: true))
+        XCTAssertEqual(ArtifactWebView.pageBase(u).absoluteString, "https://h.example/view/s_1/a.html")
+        XCTAssertEqual(URL(string: "other.html", relativeTo: ArtifactWebView.pageBase(u))!.absoluteURL.path, "/view/s_1/other.html")
+    }
 }
