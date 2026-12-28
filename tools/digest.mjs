@@ -161,7 +161,15 @@ const run = (bin, args, input) =>
     // Under the ten-minute cadence a run may take a few minutes; the cap
     // stays inside the interval so runs never overlap.
     const p = execFile(bin, args, { maxBuffer: 32 * 1024 * 1024, timeout: 540000, env },
-      (err, stdout) => (err ? reject(err) : resolve(stdout)));
+      (err, stdout, stderr) => {
+        if (!err) return resolve(stdout);
+        // The CLI prints its own reason ("Not logged in", a usage limit) on
+        // stdout, which err.message leaves out; keep a short line of it so
+        // the log says why instead of only "Command failed".
+        const why = String(stderr || stdout || "").trim().split("\n").filter(Boolean).slice(-8).join(" | ").slice(0, 600);
+        if (why) err.message += " — " + why.replace(/[A-Za-z0-9_-]{40,}/g, "<r>");
+        reject(err);
+      });
     if (input) { p.stdin.write(input); p.stdin.end(); }
   });
 
