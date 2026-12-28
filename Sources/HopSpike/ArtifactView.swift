@@ -604,6 +604,7 @@ struct ArtifactWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator {
         let c = Coordinator(loading: $loading)
+        c.interactive = interactive
         c.onFailure = onFailure
         c.onStage = onStage
         return c
@@ -665,10 +666,18 @@ struct ArtifactWebView: UIViewRepresentable {
         }
     }
 
-    static func load(_ url: URL, into web: WKWebView) {
+    /// A view page opened to be read (not the floating preview, a thumbnail,
+    /// a download or a share): hop then appends its Reply button and keeps
+    /// data-hop-save controls (hop2 ed02f16). Only on /view/…/inline.
+    static func wantsPageExtras(_ url: URL, interactive: Bool) -> Bool {
+        interactive && url.path.hasPrefix("/view/") && url.path.hasSuffix("/inline")
+    }
+
+    static func load(_ url: URL, into web: WKWebView, page: Bool = false) {
         let cookies = (HTTPCookieStorage.shared.cookies(for: url) ?? []).filter { $0.name == "tunnel_session" }
         var req = URLRequest(url: url)
         req.timeoutInterval = 30
+        if page { req.setValue("1", forHTTPHeaderField: "X-Hop-Page") }
         HTTPCookie.requestHeaderFields(with: cookies).forEach { req.setValue($1, forHTTPHeaderField: $0) }
         var fired = false
         let go = { [weak web] in
@@ -718,6 +727,8 @@ struct ArtifactWebView: UIViewRepresentable {
         var onFailure: ((String) -> Void)?
         var onStage: ((String) -> Void)?
         var retries = 0
+        /// False in the floating preview: no Reply button there.
+        var interactive = true
         /// The bar's back/forward/refresh state, told which page came as bytes.
         weak var nav: WebNav?
         /// What the view was given; `requested` can differ when a load was
@@ -748,7 +759,7 @@ struct ArtifactWebView: UIViewRepresentable {
             loading = true
             guard ArtifactWebView.fetchesNatively(url) else {
                 stage("Opening")
-                ArtifactWebView.load(url, into: web)
+                ArtifactWebView.load(url, into: web, page: ArtifactWebView.wantsPageExtras(url, interactive: interactive))
                 armWatchdog(seconds: 35, web)
                 return
             }
@@ -759,6 +770,9 @@ struct ArtifactWebView: UIViewRepresentable {
                 var req = URLRequest(url: url)
                 req.timeoutInterval = 30    // of silence, not of a whole download
                 req.cachePolicy = .reloadIgnoringLocalCacheData
+                if ArtifactWebView.wantsPageExtras(url, interactive: self?.interactive ?? false) {
+                    req.setValue("1", forHTTPHeaderField: "X-Hop-Page")
+                }
                 let meter = Task { [weak self] in
                     while !Task.isCancelled {
                         try? await Task.sleep(for: .milliseconds(400))
