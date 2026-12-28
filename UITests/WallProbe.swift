@@ -10,6 +10,7 @@ final class WallProbe: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["HOP_DEV_COOKIE"] = cookie
         app.launchEnvironment["HOP_DEV_SHEET"] = "views"
+        if let m = env["HOP_KBLOG_MARKER"] { app.launchEnvironment["HOP_KBLOG_MARKER"] = m }
         app.launch()
         func shot(_ n: String) {
             try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: out + "/wall-\(n).png"))

@@ -796,6 +796,9 @@ struct ArtifactWebView: UIViewRepresentable {
                 let meter = Task { [weak self] in
                     while !Task.isCancelled {
                         try? await Task.sleep(for: .milliseconds(400))
+                        // try? swallows the cancel: without this, the tick in
+                        // flight still painted "Downloading" over "Rendering".
+                        if Task.isCancelled { break }
                         guard let text = tap.progressText else { continue }
                         self?.stage(text)
                     }
@@ -803,6 +806,10 @@ struct ArtifactWebView: UIViewRepresentable {
                 defer { meter.cancel() }
                 do {
                     let (data, resp) = try await URLSession.shared.data(for: req, delegate: tap)
+                    // The bytes are in: the meter stops before "Rendering",
+                    // or its late tick put "Downloading 34 KB" back over it
+                    // for the seconds WebKit took to draw the page.
+                    meter.cancel()
                     guard !Task.isCancelled, let self, let web, self.requested == url else { return }
                     let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
                     guard status == 200 else {
@@ -820,7 +827,9 @@ struct ArtifactWebView: UIViewRepresentable {
                     web.load(data, mimeType: resp.mimeType ?? "text/html",
                              characterEncodingName: resp.textEncodingName ?? "utf-8",
                              baseURL: base)
-                    self.armWatchdog(seconds: 12, web)
+                    // A framed page (hop's walls, X-Hop-Page: 2) took 3-5 s to
+                    // draw in the simulator, and once past 12.
+                    self.armWatchdog(seconds: 25, web)
                 } catch {
                     guard !Task.isCancelled, let self, self.requested == url else { return }
                     self.fail(error.localizedDescription)
