@@ -626,7 +626,9 @@ struct ArtifactWebView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
-        let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let config = WKWebViewConfiguration()
+        if !interactive { config.userContentController.addUserScript(Self.previewHidesReply) }
+        let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         nav?.attach(web)
         context.coordinator.nav = nav
@@ -680,10 +682,37 @@ struct ArtifactWebView: UIViewRepresentable {
     }
 
     static func pageHeader(_ url: URL, interactive: Bool) -> String? {
-        guard interactive, url.path.hasPrefix("/view/"), url.path.hasSuffix("/inline") else { return nil }
-        let ext = ((String(url.path.dropLast("/inline".count))) as NSString).pathExtension.lowercased()
-        return ext == "html" || ext == "htm" ? "2" : "1"
+        guard url.path.hasPrefix("/view/") else { return nil }
+        let inline = url.path.hasSuffix("/inline")
+        let ext = ((inline ? String(url.path.dropLast("/inline".count)) : url.path) as NSString).pathExtension.lowercased()
+        // A page of an agent's making is always asked for with its walls in
+        // the bytes — the floating preview too. Without them hop walls a page
+        // with code by a response header, which bytes handed to WebKit do not
+        // carry, and the page's code then ran in hop's origin, signed in.
+        if ext == "html" || ext == "htm" { return "2" }
+        return interactive && inline ? "1" : nil
     }
+
+    /// May the page in `body` run scripts, loaded as bytes at hop's address?
+    /// Only if every policy hop sent with it is in the bytes themselves: a
+    /// policy that came only as a header (the sandbox hop puts round a page
+    /// it could not wall in the bytes) is lost on the way into WebKit.
+    static func scriptsMayRun(policy: String?, body: Data) -> Bool {
+        guard let policy = policy?.trimmingCharacters(in: .whitespaces), !policy.isEmpty else { return true }
+        if policy.range(of: "sandbox", options: .caseInsensitive) != nil { return false }
+        let head = String(decoding: body.prefix(64 * 1024), as: UTF8.self)
+        return head.contains("http-equiv=\"Content-Security-Policy\" content=\"\(policy)\"")
+    }
+
+    /// Addresses iOS itself asks about before acting: an app install.
+    static func opensWithoutAsking(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "itms-services"
+    }
+
+    /// Hides hop's Reply bar in the floating preview, which cannot be tapped.
+    static let previewHidesReply = WKUserScript(
+        source: "(()=>{const s=document.createElement('style');s.textContent='[data-hop-view-ui]{display:none!important}';(document.head||document.documentElement).appendChild(s)})()",
+        injectionTime: .atDocumentEnd, forMainFrameOnly: true)
 
     static func load(_ url: URL, into web: WKWebView, page: String? = nil) {
         let cookies = (HTTPCookieStorage.shared.cookies(for: url) ?? []).filter { $0.name == "tunnel_session" }
@@ -755,6 +784,8 @@ struct ArtifactWebView: UIViewRepresentable {
         /// rerouted off localhost.
         var asked: URL?
         private(set) var requested: URL?
+        /// Whether the bytes about to load at `base` may run scripts.
+        private var scripts: (base: URL, allowed: Bool)?
         private var fetch: Task<Void, Never>?
         private var watchdog: Task<Void, Never>?
         private var crashReloads = 0
@@ -824,6 +855,9 @@ struct ArtifactWebView: UIViewRepresentable {
                     // /view/<s>/this.html/other.html, which hop does not have.
                     let base = ArtifactWebView.pageBase(resp.url ?? url)
                     self.nav?.nativeBase = base
+                    let policy = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Security-Policy")
+                    self.scripts = (base, ArtifactWebView.scriptsMayRun(policy: policy, body: data))
+                    if self.scripts?.allowed == false { KBLog.record("viewer: page loaded with scripts off (policy not in the bytes)") }
                     web.load(data, mimeType: resp.mimeType ?? "text/html",
                              characterEncodingName: resp.textEncodingName ?? "utf-8",
                              baseURL: base)
@@ -869,26 +903,49 @@ struct ArtifactWebView: UIViewRepresentable {
         /// page through the server instead — on the phone, localhost is
         /// the phone, and the load died with "Could not connect".
         func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction,
-                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+                     preferences: WKWebpagePreferences,
+                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+            // The bytes the app fetched itself load at their page's address:
+            // scripts only when the walls came inside them (scriptsMayRun).
+            if action.targetFrame?.isMainFrame ?? true, let gate = scripts,
+               action.request.url?.absoluteString == gate.base.absoluteString {
+                preferences.allowsContentJavaScript = gate.allowed
+            }
             // A link a web view cannot load (an app install, mail, a phone
             // number) goes to iOS, which can. Allowed through, it died
             // silently: an install page's button did nothing in here (Jian:
             // "the page works now but not the install link"; the server saw
             // the page load twice and the manifest never asked for).
+            // Asked first, as Safari asks: handed straight to iOS, a page
+            // could open any other app with any address, untouched.
             if let to = action.request.url, let scheme = to.scheme?.lowercased(),
                !Self.webSchemes.contains(scheme) {
-                decisionHandler(.cancel)
-                UIApplication.shared.open(to)
+                decisionHandler(.cancel, preferences)
+                if ArtifactWebView.opensWithoutAsking(to) { UIApplication.shared.open(to) }
+                else { Self.askToOpen(to, over: w) }
                 return
             }
             guard let to = action.request.url, let requested,
                   let server = requested.host.map({ "\(requested.scheme ?? "https")://\($0)" + (requested.port.map { ":\($0)" } ?? "") }),
                   !loopbackHosts.contains(requested.host?.lowercased() ?? ""),
                   let onServer = loopbackOnServer(to, serverURL: server) else {
-                decisionHandler(.allow); return
+                decisionHandler(.allow, preferences); return
             }
-            decisionHandler(.cancel)
+            decisionHandler(.cancel, preferences)
             if action.targetFrame?.isMainFrame ?? true { start(onServer, in: w) }
+        }
+
+        /// "This page wants to open …", Open or Cancel, over the reader.
+        static func askToOpen(_ url: URL, over w: WKWebView) {
+            var top = w.window?.rootViewController
+            while let next = top?.presentedViewController { top = next }
+            guard let top else { return }
+            let shown = url.absoluteString.count > 120 ? String(url.absoluteString.prefix(120)) + "…" : url.absoluteString
+            let alert = UIAlertController(title: "This page wants to open another app",
+                                          message: shown, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            alert.addAction(UIAlertAction(title: "Open", style: .default) { _ in UIApplication.shared.open(url) })
+            top.present(alert, animated: true)
         }
 
         func webView(_ w: WKWebView, didStartProvisionalNavigation n: WKNavigation!) { loading = true }

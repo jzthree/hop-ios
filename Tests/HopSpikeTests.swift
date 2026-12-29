@@ -2392,10 +2392,36 @@ final class TerminalReplyTests: XCTestCase {
     func testViewPageHeaderAndBase() {
         let u = URL(string: "https://h.example/view/s_1/a.html/inline")!
         XCTAssertEqual(ArtifactWebView.pageHeader(u, interactive: true), "2")
-        XCTAssertNil(ArtifactWebView.pageHeader(u, interactive: false), "no extras in the floating preview")
+        XCTAssertEqual(ArtifactWebView.pageHeader(u, interactive: false), "2", "the preview gets the walls too")
+        XCTAssertEqual(ArtifactWebView.pageHeader(URL(string: "https://h.example/view/s_1/a.html")!, interactive: true), "2")
         XCTAssertEqual(ArtifactWebView.pageHeader(URL(string: "https://h.example/view/s_1/n.md/inline")!, interactive: true), "1")
-        XCTAssertNil(ArtifactWebView.pageHeader(URL(string: "https://h.example/view/s_1/a.html")!, interactive: true))
+        XCTAssertNil(ArtifactWebView.pageHeader(URL(string: "https://h.example/view/s_1/n.md/inline")!, interactive: false))
+        XCTAssertNil(ArtifactWebView.pageHeader(URL(string: "https://h.example/s/app/x.html")!, interactive: true))
         XCTAssertEqual(ArtifactWebView.pageBase(u).absoluteString, "https://h.example/view/s_1/a.html")
         XCTAssertEqual(URL(string: "other.html", relativeTo: ArtifactWebView.pageBase(u))!.absoluteURL.path, "/view/s_1/other.html")
+    }
+
+    func testViewBytesRunScriptsOnlyWithTheirWalls() {
+        let page = Data("<!doctype html><p>hi</p><script>x()</script>".utf8)
+        XCTAssertTrue(ArtifactWebView.scriptsMayRun(policy: nil, body: page), "no policy sent: nothing lost")
+        XCTAssertFalse(ArtifactWebView.scriptsMayRun(policy: "sandbox allow-scripts allow-popups", body: page),
+                       "a sandbox can only come as a header, which bytes do not carry")
+        let policy = "script-src 'nonce-abc+/='; object-src 'none'; base-uri 'none'; form-action 'none'"
+        XCTAssertFalse(ArtifactWebView.scriptsMayRun(policy: policy, body: page), "the policy is not in the bytes")
+        let walled = Data("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\"><p>hi</p>".utf8)
+        XCTAssertTrue(ArtifactWebView.scriptsMayRun(policy: policy, body: walled))
+    }
+
+    func testOtherAppsAreAskedFirst() {
+        XCTAssertTrue(ArtifactWebView.opensWithoutAsking(URL(string: "itms-services://?action=download-manifest&url=https://h.example/m.plist")!))
+        XCTAssertFalse(ArtifactWebView.opensWithoutAsking(URL(string: "shortcuts://run-shortcut?name=x")!))
+        XCTAssertFalse(ArtifactWebView.opensWithoutAsking(URL(string: "hop://session/s_1")!))
+        XCTAssertFalse(ArtifactWebView.opensWithoutAsking(URL(string: "tel:5551234")!))
+    }
+
+    func testFormulaTextCannotEndItsScript() {
+        let page = KaTeXView.page(tex: "x</script><script>alert(1)</script>", display: true, light: false)
+        XCTAssertFalse(page.contains("</script><script>alert"), "TeX goes in as a JSON string, its slashes escaped")
+        XCTAssertEqual(page.components(separatedBy: "</script>").count - 1, 2, "only the page's own two scripts end")
     }
 }
