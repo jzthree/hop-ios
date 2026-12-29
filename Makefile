@@ -1,6 +1,7 @@
 # hop-ios — build, test, and install without remembering flags.
 #   make test       run the unit suite in the simulator
 #   make install    build signed and install to the connected iPhone
+#   make install-when-home   install as soon as the phone is back on home Wi-Fi
 #   make sim        install + launch in the simulator (auth via daemon token)
 #   make shot       screenshot the simulator to /tmp/hop-ios.png
 DEVICE ?= FA720813-48B6-5E57-984D-C76733368A9D
@@ -47,7 +48,7 @@ endef
 FIXTURE_INTERNAL ?= Meridian
 FIXTURE = $(shell python3 -c "import json,os,urllib.request;st=json.load(open(os.path.expanduser('~/.hop2/.tunnel-state')));r=urllib.request.Request('http://127.0.0.1:%d/api/sessions'%st['port'],headers={'Authorization':'Bearer '+st['sessionSecret']});d=json.load(urllib.request.urlopen(r,timeout=5));ses=d.get('sessions',d);print(next((x['name'] for x in ses if x.get('internalName')=='$(FIXTURE_INTERNAL)'),'$(FIXTURE_INTERNAL)'))" 2>/dev/null || echo $(FIXTURE_INTERNAL))
 
-.PHONY: gen build test uitest sim install shot archive testflight ship clean
+.PHONY: gen build test uitest sim install install-when-home shot archive testflight ship clean
 
 gen:
 	xcodegen
@@ -120,6 +121,11 @@ install: build
 	  fi; \
 	  echo "attempt $$i: $$(echo "$$out" | grep -oE 'DeviceLocked|disconnected immediately' | head -1)"; sleep 8; \
 	done; echo "install failed — unlock the phone or plug in a cable"; exit 1
+
+# The phone is away: install the newest commit as soon as it is back on home
+# Wi-Fi or a cable (one waiter; log in build/install-waiter.log).
+install-when-home:
+	@DEVICE=$(DEVICE) sh tools/install-when-home.sh
 
 # Build and install with YOUR OWN Apple ID — for anyone who is not on the
 # team this project is signed with. A free Apple ID works:

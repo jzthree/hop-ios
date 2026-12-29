@@ -27,6 +27,7 @@ brew install xcodegen          # once
 make test                      # unit suite in the simulator
 make uitest                    # real gestures via XCUITest (~5 min, 28 tests)
 make install                   # signed build -> connected iPhone
+make install-when-home         # phone away: installs once it is back on home Wi-Fi
 ```
 
 Then in the app: enter your hop URL (e.g. `hop.zhoulab.io` — the scheme is
