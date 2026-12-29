@@ -1,5 +1,6 @@
 import XCTest
 import SwiftTerm
+import UserNotifications
 @testable import HopSpike
 
 // Regression cover for the pure logic behind the UI. Every case here is one
@@ -2423,5 +2424,14 @@ final class TerminalReplyTests: XCTestCase {
         let page = KaTeXView.page(tex: "x</script><script>alert(1)</script>", display: true, light: false)
         XCTAssertFalse(page.contains("</script><script>alert"), "TeX goes in as a JSON string, its slashes escaped")
         XCTAssertEqual(page.components(separatedBy: "</script>").count - 1, 2, "only the page's own two scripts end")
+    }
+
+    @MainActor func testBellReplyNeedsAnUnlockedPhone() {
+        let category = HopNotifier.bellCategoryDefinition()
+        let reply = category.actions.first { $0.identifier == "HOP_REPLY" }
+        XCTAssertNotNil(reply)
+        XCTAssertTrue(reply!.options.contains(.authenticationRequired), "a reply types into an agent: never from the lock screen")
+        XCTAssertTrue(HopNotifier.replyWaitsForApp(lockOn: true))
+        XCTAssertFalse(HopNotifier.replyWaitsForApp(lockOn: false))
     }
 }

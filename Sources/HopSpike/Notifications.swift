@@ -34,11 +34,14 @@ final class HopNotifier: NSObject, ObservableObject, UNUserNotificationCenterDel
     /// exist BEFORE any notification referencing it is posted.
     static let bellCategory = "HOP_SESSION_BELL"
 
-    func configure() {
-        UNUserNotificationCenter.current().delegate = self
+    /// The bell's actions. A reply types into an agent, which acts on it:
+    /// only on an unlocked phone (without this iOS offers it on the lock
+    /// screen, to whoever holds the phone). Parking only puts a session away,
+    /// so it stays available without unlocking.
+    static func bellCategoryDefinition() -> UNNotificationCategory {
         let reply = UNTextInputNotificationAction(
             identifier: "HOP_REPLY", title: "Reply",
-            options: [], textInputButtonTitle: "Send",
+            options: [.authenticationRequired], textInputButtonTitle: "Send",
             textInputPlaceholder: "Answer this session…")
         // Parking from the banner is the other half of triage: "not now"
         // without unlocking anything, for the bell that can wait.
@@ -46,10 +49,17 @@ final class HopNotifier: NSObject, ObservableObject, UNUserNotificationCenterDel
             identifier: "HOP_PARK", title: "Park",
             options: [],
             icon: UNNotificationActionIcon(systemImageName: "moon.zzz"))
-        UNUserNotificationCenter.current().setNotificationCategories([
-            UNNotificationCategory(identifier: Self.bellCategory, actions: [reply, park],
-                                   intentIdentifiers: [], options: [])
-        ])
+        return UNNotificationCategory(identifier: bellCategory, actions: [reply, park],
+                                      intentIdentifiers: [], options: [])
+    }
+
+    /// With hop's own lock on, a reply typed into a banner would get past it:
+    /// it is not sent, and the session opens behind the lock instead.
+    nonisolated static func replyWaitsForApp(lockOn: Bool) -> Bool { lockOn }
+
+    func configure() {
+        UNUserNotificationCenter.current().delegate = self
+        UNUserNotificationCenter.current().setNotificationCategories([Self.bellCategoryDefinition()])
         // Enabled from a previous launch (or the dev flag) still needs the OS
         // grant — without it every post is silently dropped.
         if enabled {
@@ -242,6 +252,15 @@ final class HopNotifier: NSObject, ObservableObject, UNUserNotificationCenterDel
         // is standing, rather than dragging them into the app to type one word.
         if let typed = (response as? UNTextInputNotificationResponse)?.userText,
            !typed.trimmingCharacters(in: .whitespaces).isEmpty {
+            if Self.replyWaitsForApp(lockOn: UserDefaults.standard.bool(forKey: "bioLock")) {
+                let held = UNMutableNotificationContent()
+                held.title = name
+                held.body = "hop is locked, so that reply was not sent. Open the session to answer."
+                try? await UNUserNotificationCenter.current().add(
+                    UNNotificationRequest(identifier: "\(name)-reply-held", content: held, trigger: nil))
+                await MainActor.run { HopNotifier.shared.pendingOpen = name }
+                return
+            }
             let ok = await QuickReply.send(typed, to: name, model: AppModel.shared)
             if ok {
                 // Answering IS attending to it. Without this the session kept
