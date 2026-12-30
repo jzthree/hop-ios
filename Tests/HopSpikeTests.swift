@@ -1,6 +1,7 @@
 import XCTest
 import SwiftTerm
 import UserNotifications
+import SwiftUI
 @testable import HopSpike
 
 // Regression cover for the pure logic behind the UI. Every case here is one
@@ -2433,5 +2434,36 @@ final class TerminalReplyTests: XCTestCase {
         XCTAssertTrue(reply!.options.contains(.authenticationRequired), "a reply types into an agent: never from the lock screen")
         XCTAssertTrue(HopNotifier.replyWaitsForApp(lockOn: true))
         XCTAssertFalse(HopNotifier.replyWaitsForApp(lockOn: false))
+    }
+}
+
+// hop's mark (Dec 29 logo): five dots in formation, the front one in the
+// text colour. Rendered for real, so a wrong place or colour shows here and
+// not first on the phone.
+final class HopMarkTests: XCTestCase {
+    @MainActor func testTheMarkDrawsFiveDotsInFormation() throws {
+        let view = HopMark(size: 90).foregroundStyle(Color.white).background(Color.black)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.cgImage)
+        XCTAssertEqual(image.width, 77)
+        XCTAssertEqual(image.height, 90)
+        var px = [UInt8](repeating: 0, count: 77 * 90 * 4)
+        let ctx = try XCTUnwrap(CGContext(data: &px, width: 77, height: 90, bitsPerComponent: 8, bytesPerRow: 77 * 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: 77, height: 90))
+        func at(_ x: Int, _ y: Int) -> [Int] { let i = (y * 77 + x) * 4; return [Int(px[i]), Int(px[i + 1]), Int(px[i + 2])] }
+        func near(_ got: [Int], _ hex: Int, _ what: String) {
+            let want = [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255]
+            XCTAssert(zip(got, want).allSatisfy { abs($0 - $1) <= 12 }, "\(what): \(got) is not \(want)")
+        }
+        near(at(60, 45), 0xffffff, "the front dot takes the text colour")
+        near(at(36, 24), 0xa98bff, "violet")
+        near(at(36, 65), 0x2fc4b2, "teal")
+        near(at(13, 11), 0xffb547, "amber")
+        near(at(13, 79), 0x5b9bff, "blue")
+        near(at(76, 0), 0x000000, "the corner is background")
+        near(at(36, 45), 0x000000, "between the two arms is background")
     }
 }

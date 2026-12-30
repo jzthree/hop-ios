@@ -894,13 +894,12 @@ struct SessionsView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        // The hare was decoration; its place holds every login's usage now,
-        // as the Mac's menu-bar mark (a tap opens Usage). The hare stays
+        // The mark was decoration; its place holds every login's usage now,
+        // as the Mac's menu-bar mark (a tap opens Usage). hop's mark stays
         // until the first reading comes back.
         ToolbarItem(placement: .topBarLeading) {
             if usageMarks.isEmpty {
-                Image(systemName: "hare.fill").foregroundStyle(Color.hopPurple)
-                    .accessibilityHidden(true)
+                HopMark(size: 18)
             } else {
                 Button { showUsage = true } label: { UsageGlance(marks: usageMarks) }
                     .buttonStyle(.plain)

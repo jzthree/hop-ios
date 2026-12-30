@@ -212,9 +212,7 @@ struct RootView: View {
         Group {
         if model.checkingAuth {
             VStack(spacing: 12) {
-                Image(systemName: "hare.fill")
-                    .font(.system(size: 42))
-                    .foregroundStyle(Color.hopPurple)
+                HopMark(size: 42)
                 ProgressView()
             }
         } else if model.authenticated {
@@ -290,9 +288,7 @@ struct LoginView: View {
             VStack(spacing: 28) {
                 Spacer()
                 VStack(spacing: 10) {
-                    Image(systemName: "hare.fill")
-                        .font(.system(size: 56))
-                        .foregroundStyle(Color.hopPurple.gradient)
+                    HopMark(size: 56)
                         .shadow(color: .hopGlow.opacity(0.45), radius: 18)
                     Text("hop")
                         .font(.system(size: 40, weight: .bold, design: .monospaced))

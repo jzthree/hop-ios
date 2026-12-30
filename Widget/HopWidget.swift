@@ -54,9 +54,7 @@ struct FleetSmallView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
-                Image(systemName: "hare.fill")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.wGlow)
+                HopMark(size: 13)
                 Text("hop")
                     .font(.system(size: 13, weight: .semibold, design: .monospaced))
                 Spacer()
@@ -96,9 +94,7 @@ struct FleetMediumView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 5) {
-                Image(systemName: "hare.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.wGlow)
+                HopMark(size: 12)
                 Text("hop")
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 Spacer()

@@ -101,9 +101,7 @@ struct LockView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Image(systemName: "hare.fill")
-                .font(.system(size: 42))
-                .foregroundStyle(Color.hopPurple)
+            HopMark(size: 42)
             if interactive {
                 Text("hop is locked")
                     .font(.headline)
