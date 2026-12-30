@@ -202,3 +202,99 @@ struct DesktopWebView: UIViewRepresentable {
         }
     }
 }
+
+/// One session's Chat, full screen: hop web's own `?chat=<session>` page,
+/// the same Chat the Mac shows (answers in place, find, stars, queued
+/// messages, Next), so a Chat change on the web reaches the phone with no
+/// phone build. Its Terminal switch posts "terminal"; a view chip's
+/// window.open comes back here and opens in the app's viewer.
+struct ChatSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let session: HopSession
+    let fontSize: Int
+    let onOpenView: (URL) -> Void
+    @State private var loading = true
+
+    private var url: URL? {
+        var c = URLComponents(string: model.normalizedServerURL + "/")
+        c?.queryItems = [URLQueryItem(name: "chat", value: session.internalName),
+                         URLQueryItem(name: "label", value: session.name),
+                         URLQueryItem(name: "size", value: String(fontSize))]
+        return c?.url
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let url {
+                ChatWebView(url: url, loading: $loading, onTerminal: { dismiss() },
+                            onOpen: { u in dismiss(); onOpenView(u) })
+                    .ignoresSafeArea(.container, edges: .bottom)
+            }
+            if loading { ProgressView().tint(.hopGlow) }
+        }
+    }
+}
+
+struct ChatWebView: UIViewRepresentable {
+    let url: URL
+    @Binding var loading: Bool
+    let onTerminal: () -> Void
+    let onOpen: (URL) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(loading: $loading, onTerminal: onTerminal, onOpen: onOpen) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(context.coordinator, name: "hop")
+        config.allowsInlineMediaPlayback = true
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = context.coordinator
+        web.uiDelegate = context.coordinator
+        web.isOpaque = false
+        web.backgroundColor = .black
+        web.scrollView.backgroundColor = .black
+        // The page is its own scroller; the outer one must not bounce it.
+        web.scrollView.bounces = false
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        ArtifactWebView.load(url, into: web)
+        return web
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "hop")
+        uiView.loadHTMLString("", baseURL: nil)
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        @Binding var loading: Bool
+        let onTerminal: () -> Void
+        let onOpen: (URL) -> Void
+        init(loading: Binding<Bool>, onTerminal: @escaping () -> Void, onOpen: @escaping (URL) -> Void) {
+            _loading = loading; self.onTerminal = onTerminal; self.onOpen = onOpen
+        }
+        func webView(_ w: WKWebView, didCommit n: WKNavigation!) { loading = false }
+        func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { loading = false }
+        func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { loading = false }
+        func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+            if let s = m.body as? String, s == "terminal" || s == "close" { onTerminal() }
+        }
+        /// window.open (view chips, links): open in the app's viewer.
+        func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration,
+                     for action: WKNavigationAction, windowFeatures f: WKWindowFeatures) -> WKWebView? {
+            if let u = action.request.url { onOpen(u) }
+            return nil
+        }
+        /// A link that would leave the chat page opens in the viewer instead.
+        func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            if action.navigationType == .linkActivated, let u = action.request.url {
+                decisionHandler(.cancel); onOpen(u); return
+            }
+            decisionHandler(.allow)
+        }
+    }
+}

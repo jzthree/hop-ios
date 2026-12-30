@@ -103,6 +103,8 @@ struct TerminalHostView: View {
     /// An artifact link (hop view) being shown in-app.
     @State private var artifactViewing: ArtifactViewing?
     @State private var artifactURL: URL?
+    /// The session's Chat (hop web's `?chat=` page) over the terminal.
+    @State private var chatShown = false
     @State private var mathShown: MathShown?
     /// What the ⋯ menu READS, frozen. Its rows show live session state (the
     /// Views count, the notify flag, who's here), and every session poll or
@@ -636,6 +638,15 @@ struct TerminalHostView: View {
                 NotificationCenter.default.post(name: .hopRefocusTerminal, object: nil)
             }) { m in
                 MathSheet(span: m.span, light: lightTheme)
+            }
+            .fullScreenCover(isPresented: $chatShown, onDismiss: {
+                NotificationCenter.default.post(name: .hopRefocusTerminal, object: nil)
+            }) {
+                ChatSheet(session: liveSession, fontSize: Int(fontSize.rounded()) + 2) { url in
+                    // After the cover has gone: one full-screen cover at a time.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { artifactURL = url }
+                }
+                .environmentObject(model)
             }
             .fullScreenCover(item: $artifactURL, onDismiss: {
                 NotificationCenter.default.post(name: .hopRefocusTerminal, object: nil)
@@ -1396,6 +1407,28 @@ struct TerminalHostView: View {
     /// A single tap goes straight to the newest result rather than to a list
     /// of one — that IS the deliverable most of the time. Long-press when you
     /// want the whole list.
+    /// Chat: the same conversation as a readable page — answers in place,
+    /// work folded, find and stars — next to the raw terminal.
+    private var chatChip: some View {
+        Button { chatShown = true } label: {
+            Image(systemName: "bubble.left.and.text.bubble.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.primary)
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .background(Color.hopLine(0.10), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.hopLine(0.10), lineWidth: 0.5))
+        }
+        .accessibilityLabel("Chat")
+        .accessibilityIdentifier("chat")
+        .onAppear {
+#if DEBUG
+            if ProcessInfo.processInfo.environment["HOP_DEV_CHAT"] == "1" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { chatShown = true }
+            }
+#endif
+        }
+    }
+
     @ViewBuilder private var viewsChip: some View {
         if let v = liveSession.views {
             let _ = viewsSeenTick
@@ -1539,6 +1572,7 @@ struct TerminalHostView: View {
                     // vertical one lit nothing and commits nothing.
                     switchDragEnded(v.translation.width, released: true)
                 })
+            chatChip
             viewsChip
             actionsMenu
         }
