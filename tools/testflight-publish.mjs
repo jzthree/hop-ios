@@ -28,7 +28,15 @@ if (!APP) {
   process.exit(2);
 }
 const groups = await api(`/v1/apps/${APP}/betaGroups?fields[betaGroups]=name,isInternalGroup`);
-const GROUP = groups.json?.data?.find((g) => g.attributes.isInternalGroup)?.id;
+let GROUP = groups.json?.data?.find((g) => g.attributes.isInternalGroup)?.id;
+if (!GROUP) {
+  // A new app has none: make one. Its testers are added in App Store Connect.
+  const made = await api('/v1/betaGroups', 'POST', { data: { type: 'betaGroups',
+    attributes: { name: 'Internal', isInternalGroup: true, hasAccessToAllBuilds: true },
+    relationships: { app: { data: { type: 'apps', id: APP } } } } });
+  GROUP = made.json?.data?.id;
+  console.log(GROUP ? 'made the Internal tester group' : `could not make a tester group (${made.status})`);
+}
 let build;
 for (let i = 0; i < 60; i++) {
   const r = await api(`/v1/builds?filter[app]=${APP}&filter[version]=${version}&fields[builds]=version,processingState`);
