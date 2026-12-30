@@ -147,8 +147,10 @@ struct SessionsView: View {
 
     // MARK: data
 
-    private var visible: [HopSession] {
-        filterSessions(model.sessions, scope: scope, query: filter,
+    private var visible: [HopSession] { visibleFor(filter) }
+
+    private func visibleFor(_ q: String) -> [HopSession] {
+        filterSessions(model.sessions, scope: scope, query: q,
                        folderNames: Dictionary(model.folders.map { ($0.id, $0.name) },
                                                uniquingKeysWith: { a, _ in a }))
     }
@@ -216,8 +218,11 @@ struct SessionsView: View {
 
     /// One unlabelled section normally; project buckets when grouping is on.
     /// Filtering always flattens — you're hunting one thing, not browsing.
-    private var sections: [(label: String, rows: [HopSession])] {
-        guard filter.isEmpty else { return [(label: "", rows: visible)] }
+    private var sections: [(label: String, rows: [HopSession])] { sectionsFor(filter) }
+
+    private func sectionsFor(_ q: String) -> [(label: String, rows: [HopSession])] {
+        let visible = visibleFor(q)
+        guard q.isEmpty else { return [(label: "", rows: visible)] }
         switch groupMode {
         case .recent: return [(label: "", rows: visible)]
         case .used: return groupSessionsByUse(visible)
@@ -343,6 +348,7 @@ struct SessionsView: View {
             SessionRow(session: session, preview: model.previews[session.internalName],
                        screen: model.screens[session.internalName])
         }
+        .modifier(ResultID(id: "session \(session.internalName)"))
         .contextMenu {
             Button {
                 Task { _ = await model.setAgentAccess(session, allowed: !session.agentPermitted) }
@@ -474,7 +480,10 @@ struct SessionsView: View {
         return Array(onScreen.prefix(headCap)) + off + Array(onScreen.dropFirst(headCap))
     }
 
-    private var listView: some View {
+    /// One list for the wall (`q` empty) and one for a search's results:
+    /// the two are separate Lists (see `wallAndResults`), so neither inherits
+    /// the other's scroll place or row heights.
+    private func listView(_ q: String) -> some View {
         List {
             // Offline with sessions already loaded looks EXACTLY like a live
             // list — same rows, same relative times quietly going stale. Say
@@ -563,11 +572,11 @@ struct SessionsView: View {
             // Pinned apps (hop pin on the Mac — the lab wiki): one chip each,
             // ABOVE the briefing, which can run a screen long. One tap to the
             // page, as in hop web's sidebar.
-            if !appsShown.isEmpty {
+            if !appsFor(q).isEmpty {
                 Section {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            ForEach(appsShown) { app in
+                            ForEach(appsFor(q)) { app in
                                 Button { model.openApp = app } label: {
                                     Label(app.label, systemImage: "globe")
                                         .font(.subheadline.weight(.semibold))
@@ -598,7 +607,7 @@ struct SessionsView: View {
             // dismissed until a newer one is written, and absent entirely
             // until the scheduled job has run at least once.
             if let d = model.digest, d.generatedAt != digestDismissed,
-               filter.isEmpty {
+               q.isEmpty {
                 Section {
                     DigestCard(digest: d,
                                witness: digestWitness,
@@ -629,7 +638,7 @@ struct SessionsView: View {
             }
             // mybot's pulse sits under the briefing: the briefing is what the
             // fleet needs from you, the pulse is ideas and loose ends.
-            if let feed = model.mybotPulse, let first = feed.pulses.first, filter.isEmpty {
+            if let feed = model.mybotPulse, let first = feed.pulses.first, q.isEmpty {
                 Section {
                     MybotPulseCard(pulse: first) { showingPulse = true }
                         .listRowInsets(EdgeInsets(top: 2, leading: 10, bottom: 6, trailing: 10))
@@ -639,9 +648,9 @@ struct SessionsView: View {
             }
             if showTiles {
                 // The wall honours project grouping the same way the list
-                // does — `sections` is one unlabelled bucket when grouping is
+                // does — `sectionsFor(q)` is one unlabelled bucket when grouping is
                 // off, so the ungrouped render is unchanged.
-                ForEach(sections, id: \.label) { tileSection in
+                ForEach(keyed(sectionsFor(q), q), id: \.key) { tileSection in
                 Section {
                     // Adaptive, not a fixed pair: two columns on a portrait
                     // phone, four in landscape or on an iPad — the wall uses
@@ -655,6 +664,7 @@ struct SessionsView: View {
                                             screen: model.screens[session.internalName])
                             }
                             .buttonStyle(.plain)
+                            .modifier(ResultID(id: "session \(session.internalName)"))
                             .tipIf(session.internalName == tileSection.rows.first?.internalName,
                                    PeekTip())
                             .contextMenu {
@@ -720,7 +730,7 @@ struct SessionsView: View {
                 }
                 }
             } else {
-            ForEach(sections, id: \.label) { section in
+            ForEach(keyed(sectionsFor(q), q), id: \.key) { section in
                 Section {
                     ForEach(section.rows) { row(for: $0) }
                 } header: {
@@ -734,7 +744,7 @@ struct SessionsView: View {
             // support archived/hidden sessions too?"). Browse-only — a search
             // already lists them inline. Opening one unparks it (the existing
             // rule); swipe to Unpark without opening.
-            if filter.isEmpty && !parkedInScope.isEmpty {
+            if q.isEmpty && !parkedInScope.isEmpty {
                 Section {
                     Button {
                         withAnimation(.easeOut(duration: 0.2)) { parkedOpen.toggle() }
@@ -756,29 +766,30 @@ struct SessionsView: View {
                     }
                 }
             }
-            if !inScopeMatches.isEmpty {
+            if !(q.isEmpty ? [] : inScopeMatches).isEmpty {
                 Section {
-                    ForEach(inScopeMatches) { match in
+                    ForEach((q.isEmpty ? [] : inScopeMatches)) { match in
                         NavigationLink(value: match.internalName) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(match.name)
                                     .font(.system(.subheadline, design: .monospaced).weight(.semibold))
-                                Text(highlightMatches(in: match.snippet, query: filter))
+                                Text(highlightMatches(in: match.snippet, query: q))
                                     .font(.caption2.monospaced())
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
                             }
                         }
+                        .modifier(ResultID(id: "match \(match.internalName)"))
                     }
                 } header: {
                     Text("Found in output")
                 }
             }
-            if visible.isEmpty && contentMatches.isEmpty {
+            if visibleFor(q).isEmpty && (q.isEmpty || contentMatches.isEmpty) {
                 Section {
                     EmptyStateView(
-                        filtering: !filter.isEmpty,
-                        filter: filter,
+                        filtering: !q.isEmpty,
+                        filter: q,
                         unreachable: model.sessions.isEmpty && model.lastError != nil,
                         offline: !network.isOnline,
                         server: model.normalizedServerURL,
@@ -803,9 +814,36 @@ struct SessionsView: View {
     }
 
     /// Pinned apps, narrowed by the search box like the sessions are.
-    private var appsShown: [PinnedApp] {
-        let q = filter.trimmingCharacters(in: .whitespaces).lowercased()
+    private func appsFor(_ query: String) -> [PinnedApp] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         return model.apps.filter { q.isEmpty || $0.label.lowercased().contains(q) }
+    }
+
+    /// Sections keyed by the query too, so each search's rows are NEW rows:
+    /// a kept row kept its self-sized height from the wall (a whole wall's
+    /// worth of tiles in one row) and the few results sat under a blank.
+    private func keyed(_ sections: [(label: String, rows: [HopSession])], _ q: String)
+        -> [(key: String, label: String, rows: [HopSession])] {
+        sections.map { (key: q + "\u{1F}" + $0.label, label: $0.label, rows: $0.rows) }
+    }
+
+    /// The wall and a search's results are two Lists. The wall stays as it
+    /// was underneath (hidden), so clearing the search returns to the same
+    /// place; the results list is made fresh when a search starts, at the
+    /// top, so it never inherits the wall's scroll place (Jian, Dec 30:
+    /// "search often show large blank space before any result"). The
+    /// search field sits outside both, so typing and the keyboard go on.
+    private var wallAndResults: some View {
+        ZStack {
+            listView("")
+                .opacity(filter.isEmpty ? 1 : 0)
+                .allowsHitTesting(filter.isEmpty)
+                .accessibilityHidden(!filter.isEmpty)
+                .environment(\.wallHiddenUnderResults, !filter.isEmpty)
+            if !filter.isEmpty {
+                listView(filter)
+            }
+        }
     }
 
     /// Parked sessions in the current You / Agents / All scope — the same
@@ -1067,7 +1105,7 @@ struct SessionsView: View {
 
     private var stack: some View {
         NavigationStack(path: $path) {
-            listView
+            wallAndResults
                 // ALWAYS visible, not pull-to-reveal: with an inline title the
                 // default search bar hides until you drag the list down, so the
                 // one thing you open hop to do — find a session by name, the
@@ -1832,4 +1870,20 @@ struct EdgeSwipeCatcher: UIViewRepresentable {
             if g.state == .began, enabled { onSwipe() }
         }
     }
+}
+
+/// Tests find sessions by these ids. The wall stays laid out (invisible)
+/// under search results so clearing returns to the same place; its rows
+/// drop their ids meanwhile so only the results answer to them.
+private struct WallHiddenKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var wallHiddenUnderResults: Bool {
+        get { self[WallHiddenKey.self] }
+        set { self[WallHiddenKey.self] = newValue }
+    }
+}
+private struct ResultID: ViewModifier {
+    @Environment(\.wallHiddenUnderResults) private var hidden
+    let id: String
+    func body(content: Content) -> some View { content.accessibilityIdentifier(hidden ? "" : id) }
 }
