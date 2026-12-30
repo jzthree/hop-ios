@@ -5,18 +5,11 @@
 	<key>method</key>
 	<string>app-store-connect</string>
 	<key>teamID</key>
-	<string>5AD7QB9795</string>
+	<string>TF_TEAM</string>
 	<key>uploadSymbols</key>
 	<true/>
 	<key>signingStyle</key>
-	<string>manual</string>
-	<key>signingCertificate</key>
-	<string>Apple Distribution</string>
-	<key>provisioningProfiles</key>
-	<dict>
-		<key>io.zhoulab.hop.spike</key>
-		<string>Hop AppStore</string>
-	</dict>
+	<string>automatic</string>
 	<key>destination</key>
 	<string>upload</string>
 </dict>

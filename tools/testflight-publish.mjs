@@ -3,9 +3,10 @@
 // (hasAccessToAllBuilds is false, so a build reaches no phone until added).
 //   node tools/testflight-publish.mjs <buildNumber>
 import crypto from 'crypto'; import fs from 'fs'; import os from 'os';
-const KEY_ID = process.env.ASC_KEY_ID || 'CCFL4WD4V4';
-const ISSUER = process.env.ISSUER || '254072af-7f14-4065-acd8-d09fe4924553';
-const APP = '6796157151', GROUP = '407c6174-9f97-4cb8-894c-331562f7755d';
+// Temporarily the roomxlab team (see TF_TEAM in the Makefile).
+const KEY_ID = process.env.ASC_KEY_ID || 'D385ZQSZ6W';
+const ISSUER = process.env.ISSUER || '750e1cbe-d529-4bd2-a07d-abe9b20fb07d';
+const BUNDLE = process.env.TF_BUNDLE || 'com.roomxlab.hop';
 const version = process.argv[2];
 if (!version) { console.error('usage: testflight-publish.mjs <buildNumber>'); process.exit(2); }
 const key = fs.readFileSync(`${os.homedir()}/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8`, 'utf8');
@@ -19,6 +20,15 @@ const api = async (path, method = 'GET', body) => {
   const r = await fetch('https://api.appstoreconnect.apple.com' + path, { method, headers: { Authorization: 'Bearer ' + jwt(), 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
   return { status: r.status, json: r.status === 204 ? null : await r.json().catch(() => null) };
 };
+// The app record for BUNDLE, and its own internal tester group.
+const appRes = await api(`/v1/apps?filter[bundleId]=${BUNDLE}&fields[apps]=bundleId`);
+const APP = appRes.json?.data?.find((a) => a.attributes.bundleId === BUNDLE)?.id;
+if (!APP) {
+  console.error(`no App Store Connect app for ${BUNDLE} (status ${appRes.status}${appRes.json?.errors ? ' ' + appRes.json.errors[0].code : ''})`);
+  process.exit(2);
+}
+const groups = await api(`/v1/apps/${APP}/betaGroups?fields[betaGroups]=name,isInternalGroup`);
+const GROUP = groups.json?.data?.find((g) => g.attributes.isInternalGroup)?.id;
 let build;
 for (let i = 0; i < 60; i++) {
   const r = await api(`/v1/builds?filter[app]=${APP}&filter[version]=${version}&fields[builds]=version,processingState`);

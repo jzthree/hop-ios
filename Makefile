@@ -169,7 +169,17 @@ install-personal: gen
 # ISSUER comes from App Store Connect -> Users and Access -> Integrations ->
 # App Store Connect API, shown as "Issuer ID" above the key list. The key
 # itself (AuthKey_CCFL4WD4V4.p8) is already in ~/.appstoreconnect/private_keys.
-ASC_KEY_ID ?= CCFL4WD4V4
+# TEMPORARY (Jian, 2026-12-30): TestFlight goes through the roomxlab team
+# (UYLV63P822) while the membership of 5AD7QB9795 is lapsed: "i will not
+# release the app under roomxlab but we can use its testflight temporarily".
+# Its own bundle ID, since io.zhoulab.hop.spike belongs to the other team, so
+# the TestFlight app sits beside the one `make install` puts on the phone.
+# Back to zhoulab: TF_TEAM=5AD7QB9795 TF_BUNDLE=io.zhoulab.hop.spike
+# ASC_KEY_ID=CCFL4WD4V4 ISSUER=254072af-7f14-4065-acd8-d09fe4924553.
+TF_TEAM ?= UYLV63P822
+TF_BUNDLE ?= com.roomxlab.hop
+ISSUER ?= 750e1cbe-d529-4bd2-a07d-abe9b20fb07d
+ASC_KEY_ID ?= D385ZQSZ6W
 ASC_KEY_PATH ?= $(HOME)/.appstoreconnect/private_keys/AuthKey_$(ASC_KEY_ID).p8
 ASC_AUTH = -authenticationKeyPath $(ASC_KEY_PATH) \
            -authenticationKeyID $(ASC_KEY_ID) \
@@ -177,13 +187,15 @@ ASC_AUTH = -authenticationKeyPath $(ASC_KEY_PATH) \
 
 archive: gen
 	xcodebuild archive -project $(PROJECT) -scheme $(SCHEME) \
-	  -destination 'generic/platform=iOS' -allowProvisioningUpdates \
+	  -destination 'generic/platform=iOS' -allowProvisioningUpdates $(ASC_AUTH) \
+	  DEVELOPMENT_TEAM=$(TF_TEAM) PRODUCT_BUNDLE_IDENTIFIER=$(TF_BUNDLE) \
 	  -archivePath build/HopSpike.xcarchive $(VERSION_FLAGS)
 
 testflight: archive
 	@test -n "$(ISSUER)" || (echo "ISSUER=<uuid> required — see the comment above this target"; exit 1)
+	@sed 's/TF_TEAM/$(TF_TEAM)/' ExportOptions.plist > build/ExportOptions.plist
 	xcodebuild -exportArchive -archivePath build/HopSpike.xcarchive \
-	  -exportOptionsPlist ExportOptions.plist -allowProvisioningUpdates \
+	  -exportOptionsPlist build/ExportOptions.plist -allowProvisioningUpdates \
 	  $(ASC_AUTH) -exportPath build/export
 
 # The whole away-from-home loop: archive, upload, wait for processing, add to
@@ -193,8 +205,8 @@ testflight: archive
 # work keeps the count still, and App Store Connect rejects a reused number.
 SHIPNO := $(shell date +%y%m%d%H%M)
 ship:
-	$(MAKE) testflight BUILDNO=$(SHIPNO) ISSUER=$(or $(ISSUER),254072af-7f14-4065-acd8-d09fe4924553)
-	node tools/testflight-publish.mjs $(SHIPNO)
+	$(MAKE) testflight BUILDNO=$(SHIPNO)
+	ASC_KEY_ID=$(ASC_KEY_ID) ISSUER=$(ISSUER) TF_BUNDLE=$(TF_BUNDLE) node tools/testflight-publish.mjs $(SHIPNO)
 
 sim: simbuild
 	-xcrun simctl boot $(SIM) 2>/dev/null
