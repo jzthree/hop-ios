@@ -242,8 +242,12 @@ struct ChatWebView: UIViewRepresentable {
     @Binding var loading: Bool
     let onTerminal: () -> Void
     let onOpen: (URL) -> Void
+    /// Other messages from the page; true = handled.
+    var onMessage: (String) -> Bool = { _ in false }
 
-    func makeCoordinator() -> Coordinator { Coordinator(loading: $loading, onTerminal: onTerminal, onOpen: onOpen) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(loading: $loading, onTerminal: onTerminal, onOpen: onOpen, onMessage: onMessage)
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -273,14 +277,17 @@ struct ChatWebView: UIViewRepresentable {
         @Binding var loading: Bool
         let onTerminal: () -> Void
         let onOpen: (URL) -> Void
-        init(loading: Binding<Bool>, onTerminal: @escaping () -> Void, onOpen: @escaping (URL) -> Void) {
-            _loading = loading; self.onTerminal = onTerminal; self.onOpen = onOpen
+        let onMessage: (String) -> Bool
+        init(loading: Binding<Bool>, onTerminal: @escaping () -> Void, onOpen: @escaping (URL) -> Void,
+             onMessage: @escaping (String) -> Bool) {
+            _loading = loading; self.onTerminal = onTerminal; self.onOpen = onOpen; self.onMessage = onMessage
         }
         func webView(_ w: WKWebView, didCommit n: WKNavigation!) { loading = false }
         func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { loading = false }
         func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { loading = false }
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-            if let s = m.body as? String, s == "terminal" || s == "close" { onTerminal() }
+            guard let s = m.body as? String, !onMessage(s) else { return }
+            if s == "terminal" || s == "close" { onTerminal() }
         }
         /// window.open (view chips, links): open in the app's viewer.
         func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration,
@@ -296,5 +303,36 @@ struct ChatWebView: UIViewRepresentable {
             }
             decisionHandler(.allow)
         }
+    }
+}
+
+/// Every session's Views, full screen: hop web's `?views=only` page. Its
+/// Close posts "close"; "Open session" posts `open:<session>`, which closes
+/// this and goes into that session. A view's own links open in the viewer.
+struct ViewsSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let openSession: (String) -> Void
+    @State private var loading = true
+    @State private var external: URL?
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let url = URL(string: model.normalizedServerURL + "/?views=only") {
+                ChatWebView(url: url, loading: $loading, onTerminal: { dismiss() },
+                            onOpen: { external = $0 },
+                            onMessage: { m in
+                                guard m.hasPrefix("open:") else { return false }
+                                let name = String(m.dropFirst(5))
+                                dismiss()
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openSession(name) }
+                                return true
+                            })
+                    .ignoresSafeArea(.container, edges: .bottom)
+            }
+            if loading { ProgressView().tint(.hopGlow) }
+        }
+        .fullScreenCover(item: $external) { ArtifactSheet(url: $0) }
     }
 }

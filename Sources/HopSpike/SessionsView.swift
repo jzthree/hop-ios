@@ -1045,6 +1045,11 @@ struct SessionsView: View {
             .accessibilityLabel("Settings")
         }
         ToolbarItem(placement: .topBarTrailing) {
+            Button { showArtifacts = true } label: { Image(systemName: "tray.full") }
+                .accessibilityLabel("Views")
+                .accessibilityIdentifier("views")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
             Button { newName = ""; creating = true } label: { Image(systemName: "plus") }
                 .accessibilityLabel("New session")
         }
@@ -1198,13 +1203,12 @@ struct SessionsView: View {
                 } message: {
                     Text("A bell from an agent raises a notification, a badge, and a haptic — the reason to have this on a phone rather than a tab.")
                 }
-                .sheet(isPresented: $showArtifacts) {
-                    ArtifactsBrowser(serverURL: model.normalizedServerURL,
-                                     urlSession: model.urlSession,
-                                     nameFor: { internalName in
-                        model.sessions.first(where: { $0.internalName == internalName })?.name
-                            ?? internalName
-                    })
+                // Every session's Views: hop web's own Views page (unread,
+                // replies under a view, buttons that message a session) —
+                // the command center, the same one the Mac has.
+                .fullScreenCover(isPresented: $showArtifacts) {
+                    ViewsSheet { name in model.requestedSession = name }
+                        .environmentObject(model)
                 }
                 .sheet(isPresented: $showAllCheckbacks) {
                     AllCheckbacksSheet().environmentObject(model)
